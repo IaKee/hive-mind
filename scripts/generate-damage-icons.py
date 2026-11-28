@@ -14,7 +14,7 @@ from PIL import Image
 
 
 OUTPUT_DIR = Path(
-    "src/main/resources/assets/oneinventorymanyregrets/textures/gui/sprites/hud/damage"
+    "src/main/resources/assets/hivemind/textures/gui/sprites/hud/damage"
 )
 
 PALETTE = {

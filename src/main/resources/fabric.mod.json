@@ -1,9 +1,9 @@
 {
 	"schemaVersion": 1,
-	"id": "oneinventorymanyregrets",
+	"id": "hivemind",
 	"version": "${version}",
-	"name": "One Inventory, Many Regrets",
-	"description": "Hive-mind teams for Minecraft: shared inventory, armor, effects, hunger, health, and death.",
+	"name": "Hive Mind",
+	"description": "Shared hive groups for Minecraft: shared inventory, armor, effects, hunger, health, and death (one hive group per player, 0 to N active hives per world).",
 	"authors": [
 		"iakee"
 	],
@@ -12,18 +12,18 @@
 		"sources": "https://github.com/iakee/oneinventorymanyregrets"
 	},
 	"license": "MIT",
-	"icon": "assets/oneinventorymanyregrets/icon.png",
+	"icon": "assets/hivemind/icon.png",
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"net.iakee.oneinventorymanyregrets.OIMRMod"
+			"net.iakee.hivemind.HiveMindMod"
 		],
 		"client": [
-			"net.iakee.oneinventorymanyregrets.OIMRClient"
+			"net.iakee.hivemind.HiveMindClient"
 		]
 	},
 	"mixins": [
-		"oneinventorymanyregrets.mixins.json"
+		"hivemind.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.20.1",

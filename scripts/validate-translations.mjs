@@ -9,7 +9,7 @@ const langDir = path.join(
   "main",
   "resources",
   "assets",
-  "oneinventorymanyregrets",
+  "hivemind",
   "lang",
 );
 const supportedFiles = new Set(["en_us.json", "pt_br.json"]);

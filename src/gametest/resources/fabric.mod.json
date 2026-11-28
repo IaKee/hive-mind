@@ -1,24 +1,25 @@
 {
   "schemaVersion": 1,
-  "id": "oneinventorymanyregrets-test",
+  "id": "hivemind-test",
   "version": "1.0.0",
-  "name": "One Inventory, Many Regrets Tests",
+  "name": "Hive Mind Tests",
   "environment": "*",
   "entrypoints": {
     "fabric-gametest": [
-      "net.iakee.oneinventorymanyregrets.InventoryIntegrityGameTests",
-      "net.iakee.oneinventorymanyregrets.CombatAndDeathGameTests",
-      "net.iakee.oneinventorymanyregrets.EffectsAndEnvironmentGameTests",
-      "net.iakee.oneinventorymanyregrets.ProgressionAndSocialGameTests",
-      "net.iakee.oneinventorymanyregrets.TeleportAndAudioGameTests",
-      "net.iakee.oneinventorymanyregrets.PersistenceAndConfigGameTests"
+      "net.iakee.hivemind.InventoryIntegrityGameTests",
+      "net.iakee.hivemind.CombatAndDeathGameTests",
+      "net.iakee.hivemind.EffectsAndEnvironmentGameTests",
+      "net.iakee.hivemind.ProgressionAndSocialGameTests",
+      "net.iakee.hivemind.TeleportAndAudioGameTests",
+      "net.iakee.hivemind.PersistenceAndConfigGameTests"
     ],
     "fabric-client-gametest": [
-      "net.iakee.oneinventorymanyregrets.OIMRClientGameTests",
-      "net.iakee.oneinventorymanyregrets.HudDamageIconScreenshotGameTest"
+      "net.iakee.hivemind.HiveMindClientGameTests",
+      "net.iakee.hivemind.HudDamageIconScreenshotGameTest",
+      "net.iakee.hivemind.UiAndOnboardingScreenshotGameTest"
     ]
   },
   "depends": {
-    "oneinventorymanyregrets": "*"
+    "hivemind": "*"
   }
 }

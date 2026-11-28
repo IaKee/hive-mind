@@ -16,7 +16,7 @@ repositories {
 fabricApi {
 	configureTests {
 		createSourceSet = true
-		modId = "oneinventorymanyregrets-test"
+		modId = "hivemind-test"
 		enableGameTests = true
 		enableClientGameTests = true
 		eula = true
@@ -40,7 +40,7 @@ processResources {
 	// Only the two reviewed languages are release artifacts. The remaining
 	// source files are retained as explicitly experimental translation drafts.
 	exclude { details ->
-		if (!details.path.startsWith("assets/oneinventorymanyregrets/lang/")) {
+		if (!details.path.startsWith("assets/hivemind/lang/")) {
 			return false
 		}
 		return details.name != "en_us.json" && details.name != "pt_br.json"

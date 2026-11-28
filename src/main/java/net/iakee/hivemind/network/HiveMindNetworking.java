@@ -1,0 +1,167 @@
+package net.iakee.hivemind.network;
+
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.iakee.hivemind.core.HiveMindManager;
+import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Collection;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+
+/**
+ * Registers custom payloads and pushes active bond affinity percentages to connected clients.
+ */
+public final class HiveMindNetworking {
+    private static boolean registered = false;
+    private static @Nullable BiConsumer<ServerPlayer, CustomPacketPayload> testFeedObserver = null;
+
+    private HiveMindNetworking() {
+    }
+
+    public static void register() {
+        if (registered) {
+            return;
+        }
+        registered = true;
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindBondSyncPayload.TYPE, HiveMindBondSyncPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindUnderwaterSyncPayload.TYPE, HiveMindUnderwaterSyncPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindTranslucencySyncPayload.TYPE, HiveMindTranslucencySyncPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindDamageFeedPayload.TYPE, HiveMindDamageFeedPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindFoodFeedPayload.TYPE, HiveMindFoodFeedPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindAirFeedPayload.TYPE, HiveMindAirFeedPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindGroundSleepPayload.TYPE, HiveMindGroundSleepPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindOnboardingPayload.TYPE, HiveMindOnboardingPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindCaveSoundPayload.TYPE, HiveMindCaveSoundPayload.STREAM_CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindCaveSoundPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.onCaveSoundEmitted(
+                context.player(),
+                payload.soundId(),
+                payload.offsetX(),
+                payload.offsetY(),
+                payload.offsetZ(),
+                payload.seed()
+            ))
+        );
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            syncToPlayer(handler.player);
+            HiveMindManager.syncUnderwaterOnJoin(handler.player);
+            HiveMindManager.syncTranslucencyOnJoin(handler.player);
+        });
+    }
+
+    public static void syncTranslucencyToPlayer(ServerPlayer player, Collection<UUID> translucentIds) {
+        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindTranslucencySyncPayload.TYPE)) {
+            ServerPlayNetworking.send(player, HiveMindTranslucencySyncPayload.of(translucentIds));
+        }
+    }
+
+    public static void syncTranslucencyToAll(@Nullable MinecraftServer server, Collection<UUID> translucentIds) {
+        if (server == null) {
+            return;
+        }
+        HiveMindTranslucencySyncPayload payload = HiveMindTranslucencySyncPayload.of(translucentIds);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindTranslucencySyncPayload.TYPE)) {
+                ServerPlayNetworking.send(player, payload);
+            }
+        }
+    }
+
+    public static void syncToPlayer(ServerPlayer player) {
+        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindBondSyncPayload.TYPE)) {
+            ServerPlayNetworking.send(player, HiveMindBondSyncPayload.fromConfig());
+        }
+    }
+
+    public static void syncUnderwaterToPlayer(ServerPlayer player, boolean hiveUnderwater) {
+        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindUnderwaterSyncPayload.TYPE)) {
+            ServerPlayNetworking.send(player, HiveMindUnderwaterSyncPayload.fromState(hiveUnderwater));
+        }
+    }
+
+    public static void sendGroundSleepUpdate(ServerPlayer sleeper, boolean groundSleeping, Direction orientation) {
+        HiveMindGroundSleepPayload payload = new HiveMindGroundSleepPayload(sleeper.getId(), groundSleeping, orientation);
+        for (ServerPlayer viewer : sleeper.level().players()) {
+            if (viewer.connection != null && ServerPlayNetworking.canSend(viewer, HiveMindGroundSleepPayload.TYPE)) {
+                ServerPlayNetworking.send(viewer, payload);
+            }
+        }
+    }
+
+    public static void setTestFeedObserver(@Nullable BiConsumer<ServerPlayer, CustomPacketPayload> observer) {
+        testFeedObserver = observer;
+    }
+
+    public static void sendDamageFeed(
+        ServerPlayer recipient,
+        String victimName,
+        DamageIconType iconType,
+        float amount
+    ) {
+        HiveMindDamageFeedPayload payload = new HiveMindDamageFeedPayload(victimName, iconType, amount);
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindDamageFeedPayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void sendFoodFeed(
+        ServerPlayer recipient,
+        String eaterName,
+        ItemStack foodItem,
+        int recoveredFoodPoints
+    ) {
+        HiveMindFoodFeedPayload payload = new HiveMindFoodFeedPayload(eaterName, foodItem, recoveredFoodPoints);
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindFoodFeedPayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void sendAirFeed(
+        ServerPlayer recipient,
+        String playerName,
+        int drainedBubbles
+    ) {
+        HiveMindAirFeedPayload payload = new HiveMindAirFeedPayload(playerName, drainedBubbles);
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindAirFeedPayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void sendOnboardingToasts(ServerPlayer recipient, HiveMindOnboardingPayload payload) {
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindOnboardingPayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void syncToAll(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        HiveMindBondSyncPayload payload = HiveMindBondSyncPayload.fromConfig();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindBondSyncPayload.TYPE)) {
+                ServerPlayNetworking.send(player, payload);
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 
 const root = path.resolve(import.meta.dirname, "..");
-const langDir = path.join(root, "src", "main", "resources", "assets", "oneinventorymanyregrets", "lang");
+const langDir = path.join(root, "src", "main", "resources", "assets", "hivemind", "lang");
 const referenceFile = path.join(langDir, "en_us.json");
 const googleEndpoint = "https://translate.googleapis.com/translate_a/single";
 const dryRun = process.argv.includes("--dry-run");
@@ -120,7 +120,7 @@ function britishEnglish(value) {
 
 function pirateEnglish(value) {
   let result = replaceWords(value, [
-    ["settings", "articles"], ["setting", "article"], ["group", "crew"],
+    ["settings", "articles"], ["setting", "article"], ["hive", "crew"], ["group", "crew"],
     ["members", "crewmates"], ["member", "crewmate"], ["teammates", "crewmates"],
     ["teammate", "crewmate"], ["inventory", "cargo"], ["items", "loot"],
     ["item", "loot"], ["damage", "wounds"], ["death", "doom"],
@@ -138,7 +138,7 @@ function pirateEnglish(value) {
 function anglishEnglish(value) {
   return replaceWords(value, [
     ["settings", "setthings"], ["setting", "setthing"], ["effects", "workings"],
-    ["effect", "working"], ["inventory", "stash"], ["group", "band"],
+    ["effect", "working"], ["inventory", "stash"], ["hive", "band"], ["group", "band"],
     ["members", "fellows"], ["member", "fellow"], ["teammates", "fellows"],
     ["teammate", "fellow"], ["damage", "harm"], ["affinity", "kinship"],
     ["volume", "loudness"], ["location", "stead"], ["progression", "forthgoing"],
@@ -150,7 +150,7 @@ function anglishEnglish(value) {
 
 function shakespeareEnglish(value) {
   let result = replaceWords(value, [
-    ["settings", "decrees"], ["setting", "decree"], ["group", "fellowship"],
+    ["settings", "decrees"], ["setting", "decree"], ["hive", "fellowship"], ["group", "fellowship"],
     ["members", "comrades"], ["member", "comrade"], ["teammates", "comrades"],
     ["teammate", "comrade"], ["inventory", "satchel"], ["damage", "harm"],
     ["none", "naught"], ["failed", "couldst not"], ["removed", "banished"],
@@ -166,7 +166,7 @@ function lolcatEnglish(value) {
   return replaceWords(value, [
     ["settings", "settingz"], ["setting", "setting"], ["synchronizes", "syncz"],
     ["synchronize", "sync"], ["effects", "efekts"], ["effect", "efekt"],
-    ["group", "squad"], ["members", "frenz"], ["member", "fren"],
+    ["hive", "squad"], ["group", "squad"], ["members", "frenz"], ["member", "fren"],
     ["teammates", "frenz"], ["teammate", "fren"], ["inventory", "bag"],
     ["damage", "ouchies"], ["shared", "shard"], ["all", "all"],
     ["none", "nuffin"], ["underwater", "undrwater"], ["sounds", "noisez"],

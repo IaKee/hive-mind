@@ -1,0 +1,332 @@
+package net.iakee.hivemind;
+
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.iakee.hivemind.client.ClientHudFeedState;
+import net.iakee.hivemind.client.ClientUnderwaterState;
+import net.iakee.hivemind.client.HiveMindSettingsScreen;
+import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.network.DamageIconType;
+import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.OptionsList;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.InBedChatScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Client smoke and widget-coupling tests for the settings screen at the smallest
+ * resolution covered by the manual test matrix.
+ */
+public final class HiveMindClientGameTests implements FabricClientGameTest {
+    private static final int TEST_WIDTH = 640;
+    private static final int TEST_HEIGHT = 360;
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        Path configPath = HiveMindConfig.getConfigPath();
+        boolean hadConfig = Files.exists(configPath);
+        byte[] previousConfig = null;
+        try {
+            if (hadConfig) {
+                previousConfig = Files.readAllBytes(configPath);
+            }
+        } catch (Exception e) {
+            throw new AssertionError("Failed to snapshot config before client gametest", e);
+        }
+
+        try {
+            HiveMindConfig.resetToDefaults();
+            context.getInput().resizeWindow(TEST_WIDTH, TEST_HEIGHT);
+            context.setScreen(() -> {
+                Minecraft minecraft = Minecraft.getInstance();
+                return new HiveMindSettingsScreen(minecraft.gui.screen(), minecraft.options);
+            });
+            context.waitForScreen(HiveMindSettingsScreen.class);
+
+            context.runOnClient(minecraft -> {
+                Screen current = minecraft.gui.screen();
+                if (!(current instanceof HiveMindSettingsScreen settingsScreen)) {
+                    throw new AssertionError("Hive Mind settings screen did not open");
+                }
+                if (current.width != TEST_WIDTH || current.height != TEST_HEIGHT) {
+                    throw new AssertionError(
+                        "Unexpected settings screen size: " + current.width + "x" + current.height
+                    );
+                }
+                if (current.getTitle().getString().isBlank()) {
+                    throw new AssertionError("Settings screen must expose a non-empty title for narration");
+                }
+                for (var child : current.children()) {
+                    if (child instanceof AbstractWidget widget) {
+                        assertWidgetInViewport(widget, current.width, current.height);
+                    }
+                }
+
+                List<AbstractWidget> optionWidgets = collectOptionWidgets(settingsScreen);
+                if (optionWidgets.isEmpty()) {
+                    throw new AssertionError("Expected option widgets inside HiveMindSettingsScreen OptionsList");
+                }
+
+                // 1. Verify Sync Hotbar <-> Main Hand coupling
+                CycleButton<?> syncHotbarBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_hotbar");
+                CycleButton<?> mainHandBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_main_hand");
+                if (mainHandBtn.active) {
+                    throw new AssertionError("Main Hand button must start inactive/coupled when Sync Hotbar is ON");
+                }
+                pressButton(syncHotbarBtn);
+                if (!mainHandBtn.active || HiveMindConfig.isSyncHotbarEnabled()) {
+                    throw new AssertionError("Toggling Sync Hotbar OFF must enable Main Hand button and update config");
+                }
+                pressButton(syncHotbarBtn);
+                if (mainHandBtn.active || !HiveMindConfig.isSyncHotbarEnabled()) {
+                    throw new AssertionError("Toggling Sync Hotbar back ON must re-couple Main Hand button");
+                }
+
+                // 2. Verify Ignore Creative on Death <-> Wipe Inv (Creative) coupling
+                CycleButton<?> excludeCreativeBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.exclude_creative");
+                CycleButton<?> wipeCreativeBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.wipe_creative");
+                if (!wipeCreativeBtn.active) {
+                    throw new AssertionError("Wipe Inv (Creative) must start active when Ignore Creative is ON");
+                }
+                pressButton(excludeCreativeBtn);
+                if (wipeCreativeBtn.active) {
+                    throw new AssertionError("Disabling Ignore Creative on Death must deactivate Wipe Inv (Creative)");
+                }
+                pressButton(excludeCreativeBtn);
+                if (!wipeCreativeBtn.active) {
+                    throw new AssertionError("Re-enabling Ignore Creative on Death must reactivate Wipe Inv (Creative)");
+                }
+
+                // 3. Verify Shared Mob Sounds <-> Filter & Volume slider coupling
+                CycleButton<?> sharedMobSoundsBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.shared_mob_sounds");
+                CycleButton<?> mobSoundFilterBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.shared_mob_sound_filter");
+                AbstractWidget volumeSlider = findWidgetByPrefix(optionWidgets, "hivemind.settings.shared_mob_sound_volume", 100);
+                if (!mobSoundFilterBtn.active || !volumeSlider.active) {
+                    throw new AssertionError("Mob sound filter and volume slider must start active");
+                }
+                pressButton(sharedMobSoundsBtn);
+                if (mobSoundFilterBtn.active || volumeSlider.active) {
+                    throw new AssertionError("Disabling Shared Mob Sounds must deactivate filter and volume slider");
+                }
+                pressButton(sharedMobSoundsBtn);
+                if (!mobSoundFilterBtn.active || !volumeSlider.active) {
+                    throw new AssertionError("Re-enabling Shared Mob Sounds must reactivate filter and volume slider");
+                }
+
+                // 3b. Verify Shared Cave Sounds toggle updates config
+                CycleButton<?> sharedCaveSoundsBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.shared_cave_sounds");
+                if (!HiveMindConfig.isSharedCaveSoundsEnabled()) {
+                    throw new AssertionError("Shared Cave Sounds must default to ON");
+                }
+                pressButton(sharedCaveSoundsBtn);
+                if (HiveMindConfig.isSharedCaveSoundsEnabled()) {
+                    throw new AssertionError("Disabling Shared Cave Sounds must update config");
+                }
+                pressButton(sharedCaveSoundsBtn);
+                if (!HiveMindConfig.isSharedCaveSoundsEnabled()) {
+                    throw new AssertionError("Re-enabling Shared Cave Sounds must restore config");
+                }
+
+                // 3c. Verify Sync Advancements toggle defaults ON and updates config
+                CycleButton<?> syncAdvancementsBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_advancements");
+                if (!HiveMindConfig.isSyncAdvancementsEnabled()) {
+                    throw new AssertionError("Sync Advancements must default to ON");
+                }
+                pressButton(syncAdvancementsBtn);
+                if (HiveMindConfig.isSyncAdvancementsEnabled()) {
+                    throw new AssertionError("Disabling Sync Advancements must update config");
+                }
+                pressButton(syncAdvancementsBtn);
+                if (!HiveMindConfig.isSyncAdvancementsEnabled()) {
+                    throw new AssertionError("Re-enabling Sync Advancements must restore config");
+                }
+
+                // 3d. Verify Visitor Guide Toasts toggle and ensure no button labels clip their width
+                CycleButton<?> visitorToastsBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.visitor_toasts");
+                if (!HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                    throw new AssertionError("Visitor Guide Toasts must default to ON");
+                }
+                pressButton(visitorToastsBtn);
+                if (HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                    throw new AssertionError("Disabling Visitor Guide Toasts must update config");
+                }
+                pressButton(visitorToastsBtn);
+                if (!HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                    throw new AssertionError("Re-enabling Visitor Guide Toasts must restore config");
+                }
+                for (AbstractWidget widget : optionWidgets) {
+                    if (widget instanceof CycleButton<?> button) {
+                        int textWidth = minecraft.font.width(button.getMessage());
+                        if (textWidth > button.getWidth() - 8) {
+                            throw new AssertionError("Settings button label exceeds width (" + textWidth + " > "
+                                + (button.getWidth() - 8) + "): " + button.getMessage().getString());
+                        }
+                    }
+                }
+
+                // 3d. Verify Affinity section explicitly marks experimental status
+                findWidgetByPrefix(
+                    optionWidgets,
+                    "hivemind.settings.affinity.ui",
+                    100,
+                    Component.translatable("hivemind.settings.affinity.linked_tag")
+                );
+                findWidgetByPrefix(optionWidgets, "hivemind.settings.affinity.experimental_notice");
+
+                // 4. Scroll the options list to the bottom and confirm footer Reset/Done stay inside 640x360
+                OptionsList list = findOptionsList(settingsScreen);
+                list.setScrollAmount(Double.MAX_VALUE);
+                Button resetBtn = findFooterButton(settingsScreen, "hivemind.settings.reset");
+                Button doneBtn = findFooterButton(settingsScreen, "gui.done");
+                assertWidgetInViewport(resetBtn, current.width, current.height);
+                assertWidgetInViewport(doneBtn, current.width, current.height);
+                if (resetBtn.getX() + resetBtn.getWidth() > doneBtn.getX()) {
+                    throw new AssertionError("Footer Reset and Done buttons overlap at 640x360");
+                }
+
+                // 5. Verify ClientHudFeedState & ClientUnderwaterState safe defaults on title screen
+                if (ClientUnderwaterState.shouldApplySharedUnderwater(minecraft.player)
+                    || ClientUnderwaterState.isUnderwaterAudioActive(minecraft.player)) {
+                    throw new AssertionError("Underwater state must stay inactive when no player is in world");
+                }
+                ClientHudFeedState.reset();
+                ClientHudFeedState.pushDamage(new HiveMindDamageFeedPayload("Alice", DamageIconType.MELEE, 4.0F));
+                if (ClientHudFeedState.snapshotDamageEntries(true).size() != 1) {
+                    throw new AssertionError("ClientHudFeedState damage entry validation failed");
+                }
+                ClientHudFeedState.reset();
+            });
+
+            context.setScreen(TitleScreen::new);
+            context.waitForScreen(TitleScreen.class);
+
+            // 6. Smoke-test joining and ticking a singleplayer world so client-side
+            // world/player mixins (e.g. BiomeAmbientSoundsHandlerMixin) are exercised.
+            try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
+                singleplayer.getConnection().waitForChunksDownload();
+                context.waitTicks(2);
+                context.runOnClient(minecraft -> {
+                    if (minecraft.player == null || minecraft.level == null) {
+                        throw new AssertionError("Expected LocalPlayer and ClientLevel after joining singleplayer world");
+                    }
+
+                    // Verify InBedChatScreen wake-up chat ignores < 5 char WASD+space combos and preserves real messages
+                    InBedChatScreen wasdWake = new InBedChatScreen("wa d", false);
+                    minecraft.gui.setScreen(wasdWake);
+                    wasdWake.onPlayerWokeUp();
+                    if (minecraft.gui.screen() != null) {
+                        throw new AssertionError("Wake-up chat with 'wa d' must close instead of staying open");
+                    }
+
+                    InBedChatScreen longWasdWake = new InBedChatScreen("wasdw", false);
+                    minecraft.gui.setScreen(longWasdWake);
+                    longWasdWake.onPlayerWokeUp();
+                    if (!(minecraft.gui.screen() instanceof ChatScreen) || minecraft.gui.screen() instanceof InBedChatScreen) {
+                        throw new AssertionError("Wake-up chat with 5+ chars ('wasdw') must keep ChatScreen open");
+                    }
+
+                    InBedChatScreen realMsgWake = new InBedChatScreen("oi", false);
+                    minecraft.gui.setScreen(realMsgWake);
+                    realMsgWake.onPlayerWokeUp();
+                    if (!(minecraft.gui.screen() instanceof ChatScreen) || minecraft.gui.screen() instanceof InBedChatScreen) {
+                        throw new AssertionError("Wake-up chat with non-WASD text ('oi') must keep ChatScreen open");
+                    }
+                    minecraft.gui.setScreen(null);
+                });
+            }
+        } finally {
+            try {
+                if (hadConfig && previousConfig != null) {
+                    Files.createDirectories(configPath.getParent());
+                    Files.write(configPath, previousConfig);
+                    HiveMindConfig.load();
+                } else {
+                    Files.deleteIfExists(configPath);
+                    Files.deleteIfExists(HiveMindConfig.getBackupPath(configPath));
+                    HiveMindConfig.resetLoadedStateForTests();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void assertWidgetInViewport(AbstractWidget widget, int width, int height) {
+        if (widget.getX() < 0
+            || widget.getY() < 0
+            || widget.getX() + widget.getWidth() > width
+            || widget.getY() + widget.getHeight() > height) {
+            throw new AssertionError("Widget outside the 640x360 viewport: " + widget.getMessage().getString());
+        }
+    }
+
+    private static OptionsList findOptionsList(HiveMindSettingsScreen screen) {
+        for (var child : screen.children()) {
+            if (child instanceof OptionsList list) {
+                return list;
+            }
+        }
+        throw new AssertionError("OptionsList not found in HiveMindSettingsScreen");
+    }
+
+    private static List<AbstractWidget> collectOptionWidgets(HiveMindSettingsScreen screen) {
+        OptionsList list = findOptionsList(screen);
+        List<AbstractWidget> widgets = new ArrayList<>();
+        for (Object obj : list.children()) {
+            if (obj instanceof ContainerEventHandler entry) {
+                for (var child : entry.children()) {
+                    if (child instanceof AbstractWidget widget) {
+                        widgets.add(widget);
+                    }
+                }
+            }
+        }
+        return widgets;
+    }
+
+    private static CycleButton<?> findCycleButtonByPrefix(List<AbstractWidget> widgets, String translationKey) {
+        AbstractWidget widget = findWidgetByPrefix(widgets, translationKey);
+        if (widget instanceof CycleButton<?> cycle) {
+            return cycle;
+        }
+        throw new AssertionError("Expected CycleButton for key " + translationKey);
+    }
+
+    private static AbstractWidget findWidgetByPrefix(List<AbstractWidget> widgets, String translationKey, Object... args) {
+        String label = Component.translatable(translationKey, args).getString();
+        String prefix = label.contains(":") ? label.substring(0, label.indexOf(':')) : label;
+        for (AbstractWidget widget : widgets) {
+            if (widget.getMessage().getString().startsWith(prefix)) {
+                return widget;
+            }
+        }
+        throw new AssertionError("Widget not found for translation key " + translationKey + " (prefix=" + prefix + ")");
+    }
+
+    private static Button findFooterButton(HiveMindSettingsScreen screen, String translationKey) {
+        String label = Component.translatable(translationKey).getString();
+        for (var child : screen.children()) {
+            if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                return button;
+            }
+        }
+        throw new AssertionError("Footer button not found: " + translationKey);
+    }
+
+    private static void pressButton(CycleButton<?> button) {
+        button.onPress(new KeyEvent(0, 0, 0));
+    }
+}

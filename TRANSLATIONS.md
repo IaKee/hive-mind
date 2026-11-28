@@ -7,18 +7,18 @@ Only these languages are reviewed, supported, and included in release JARs:
 - `en_us` — English (United States), the reference key set;
 - `pt_br` — Portuguese (Brazil).
 
-Every other JSON under `src/main/resources/assets/oneinventorymanyregrets/lang/` is an **unreviewed experimental draft**. Those drafts have not received guaranteed human review, have no confirmed translator provenance, and are excluded from release artifacts by `processResources` in `build.gradle`. Their presence in the source tree is not a claim of support or a grant of rights beyond any rights that their respective contributors can establish.
+Every other JSON under `src/main/resources/assets/hivemind/lang/` is an **unreviewed experimental draft**. Those drafts have not received guaranteed human review, have no confirmed translator provenance, and are excluded from release artifacts by `processResources` in `build.gradle`. Their presence in the source tree is not a claim of support or a grant of rights beyond any rights that their respective contributors can establish.
 
 ## Current coverage
 
-As of 27 November 2026, the language directory matches the Minecraft 26.3 / asset-index 34 locale set used by this project:
+As of 28 November 2026 (post Hive Mind rename and visitor onboarding/UI additions), the language directory matches the Minecraft 26.3 / asset-index 34 locale set used by this project:
 
 - 145 locale files in total;
-- 206 reference keys in `en_us`;
-- 2 reviewed release languages with 206/206 keys;
-- 143 experimental drafts with 206/206 keys.
+- 230 reference keys in `en_us`;
+- 2 reviewed release languages (`en_us` and `pt_br`) with 230/230 keys, updated to `Hive Mind` and `hive` / `hive group` terminology (note: `hivemind.settings.section.bond` remains unused in `en_us`/`pt_br` after the `HiveMindSettingsScreen` section reorganization and is tracked for cleanup);
+- 143 experimental drafts with 206/230 keys: their `206` pre-existing keys were migrated to `hivemind.*` / `death.hivemind.*` / `effect.hivemind.*`, while the 24 keys added later for join summaries, onboarding toasts, and `hivemind.settings.section.general` are still missing (so `node scripts/validate-translations.mjs` passes with warnings, whereas `--strict-all` reports 143 errors).
 
-The 143 experimental drafts were generated via automated translation as temporary placeholders. They are structurally complete, but are still drafts: completeness does not imply linguistic accuracy, human review, or release support.
+The 143 experimental drafts were generated earlier via automated translation as temporary placeholders. During the Hive Mind rename, their keys and explicit `OIMR` / `One Inventory, Many Regrets` tags were migrated, **but their translated prose still contains pre-rename `group` / `party` / `team` terminology (and any localized mod-title phrasing)** relative to the updated `en_us.json` reference. They remain unreviewed drafts and require regeneration/human review before release support.
 
 ## Automated validation
 

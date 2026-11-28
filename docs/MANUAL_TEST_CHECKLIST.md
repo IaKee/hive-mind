@@ -13,7 +13,7 @@ Complete this checklist against the release-candidate JAR, not development class
 
 ## Settings screen
 
-- [ ] Open from the title-screen Options menu; title, sections, labels, tooltips, reset, and Done render without clipping.
+- [ ] Open from the title-screen Options menu (`Hive Mind...`); title, sections, labels, tooltips, reset, and Done render without clipping.
 - [ ] At 640×360, scroll through every option; footer buttons stay reachable and no control leaves the viewport.
 - [ ] Navigate without a mouse using Tab, Shift+Tab, Enter/Space, arrows, and Escape; focus order is logical and visible.
 - [ ] Enable the narrator and traverse every control; label, value, tooltip/context, and disabled state are understandable.

@@ -1,8 +1,8 @@
-# One Inventory, Many Regrets
+# Hive Mind
 
 > **Estado: pré-publicação.** O projeto possui testes unitários, GameTests de servidor, um Client GameTest de fumaça e validação automática de idiomas. Uma publicação responsável ainda depende da matriz manual de cliente/multiplayer e da confirmação de autoria/licença dos assets gráficos. Consulte [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
 
-One Inventory, Many Regrets é um mod Fabric para Minecraft que transforma jogadores do mesmo grupo em uma mente coletiva. Por padrão, jogadores sem equipe pertencem ao grupo `default`; equipes do placar (`/team`) criam grupos separados. Inventário e vários estados de progressão são compartilhados, enquanto afinidade e opções de servidor controlam quanto dos efeitos, dano e recursos circula pelo grupo.
+Hive Mind (anteriormente *One Inventory, Many Regrets*) é um mod Fabric para Minecraft que transforma jogadores do mesmo **hive group** em uma mente coletiva. Um mesmo mundo ou servidor pode manter de **0 a N hive groups** funcionando simultaneamente sem conflito entre eles, e cada pessoa participa de **exatamente um hive group por vez** (por design). Por padrão, jogadores sem equipe entram no hive `default`; equipes do placar (`/team`) criam hive groups separados. Inventário e vários estados de progressão são compartilhados dentro de cada hive, enquanto afinidade e opções de servidor controlam quanto dos efeitos, dano e recursos circula pelos membros do hive.
 
 Este repositório ainda não representa uma versão publicada ou suportada em uma loja de mods. O valor `1.0.0` existe nos metadados de build, mas não há release, changelog ou matriz de compatibilidade que o valide como versão estável.
 
@@ -16,7 +16,8 @@ Este repositório ainda não representa uma versão publicada ou suportada em um
 - compartilhamento configurável de knockback, pérolas do End, portais, abafamento subaquático e sons de criaturas;
 - animais domesticados amigáveis entre integrantes do mesmo grupo;
 - mensagens de morte próprias e fallback localizado enviado pelo servidor;
-- painel no TAB com indicadores de vínculo e tela de opções para o host de mundos integrados;
+- painel no TAB com indicadores de vínculo e tela de opções organizada por seções para o host de mundos integrados;
+- resumo de entrada no chat com truncamento de lista longa (com tooltip da lista completa) e cartões tutoriais de boas-vindas (`visitorTutorialToasts`) para novos visitantes;
 - comandos de status, listagem e administração das configurações.
 
 A suíte automatizada cobre cenários de inventário, combate, efeitos, fome, experiência, progressão, morte, teleporte, sons, persistência e configurações. Isso não substitui testes manuais de cliente, multiplayer real ou compatibilidade com outros mods.
@@ -50,14 +51,14 @@ Não há matriz de compatibilidade com outros mods. A implementação usa muitos
 1. Faça backup do mundo e dos inventários dos jogadores. O mod altera estado persistente compartilhado e regras de morte.
 2. Instale Fabric Loader compatível com Minecraft 26.3.
 3. Coloque Fabric API compatível na pasta `mods`.
-4. Coloque `oneinventorymanyregrets-1.0.0.jar` na pasta `mods`. Não use o arquivo `-sources.jar`.
+4. Coloque `hivemind-1.0.0.jar` na pasta `mods`. Não use o arquivo `-sources.jar`.
 5. Inicie o jogo/servidor e confira o log por falhas de Mixin ou configuração.
 
 Até que os bloqueios de publicação sejam resolvidos, gere o JAR localmente em vez de redistribuir um artefato deste checkout.
 
 ## Uso
 
-Jogadores sem equipe vanilla entram no grupo `default`. Para separar grupos, use as equipes do placar, por exemplo:
+Jogadores sem equipe vanilla entram no hive `default`. Para separar hive groups (0 a N simultâneos no mesmo mundo/servidor, 1 hive por jogador), use as equipes do placar, por exemplo:
 
 ```mcfunction
 /team add red
@@ -66,27 +67,28 @@ Jogadores sem equipe vanilla entram no grupo `default`. Para separar grupos, use
 
 Mover um jogador entre equipes muda o hive ativo e pode substituir/sincronizar seu estado. Teste primeiro em uma cópia do mundo.
 
-Comandos disponíveis:
+Comandos disponíveis (restritos ao host de Singleplayer/LAN, operadores de servidor dedicado ou console/RCON):
 
 ```text
-/oimr status
-/oimr list
-/oimr settings
-/oimr settings <opção> <valor>
-/oimr settings reload
-/oimr cleanup dry-run [dias]
-/oimr cleanup confirm [dias]
+/hivemind status
+/hivemind list
+/hivemind settings
+/hivemind settings <opção> <valor>
+/hivemind settings reload
+/hivemind cleanup dry-run [dias]
+/hivemind cleanup confirm [dias]
 ```
 
-`status` e `list` são informativos. `settings` e `cleanup` são restritos ao host de Singleplayer/LAN ou ao console/RCON de servidor dedicado; jogadores operadores em um servidor dedicado não recebem essa permissão pelo comando atual. `cleanup dry-run` lista grupos de equipes removidas/órfãs, equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
+Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `cleanup dry-run` lista hive groups de equipes removidas/órfãs, hive groups de equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
 
 ## Configuração
 
-O arquivo é criado em `config/oneinventorymanyregrets.properties`. No cliente, a tela fica nas opções do jogo; durante uma partida ela só fica ativa para um servidor integrado. Em servidor dedicado, use o arquivo e o console/RCON.
+O arquivo é criado em `config/hivemind.properties`. No cliente, a tela fica nas opções do jogo; durante uma partida ela só fica ativa para um servidor integrado. Em servidor dedicado, use o arquivo e o console/RCON.
 
 | Chave | Padrão | Função resumida |
 | --- | ---: | --- |
 | `affinity` | `100` | intensidade do vínculo, de 0 a 100% |
+| `visitorTutorialToasts` | `true` | exibe 4 cartões tutoriais de boas-vindas ao entrar no mundo/servidor |
 | `hungerWeight` | `1.0` | peso da fome compartilhada |
 | `xpWeight` | `1.0` | peso da experiência compartilhada |
 | `sharedKnockback` | `true` | compartilha knockback |
@@ -119,7 +121,7 @@ O arquivo é criado em `config/oneinventorymanyregrets.properties`. No cliente, 
 
 Quando a afinidade está entre `1%` e `99%`, efeitos puramente numéricos/periódicos (como Velocidade, Força, Veneno, Absorção e Vida Extra) escalam por duração ou valor numérico, enquanto efeitos mecânicos/binários vanilla são transmitidos aos colegas usando efeitos replicados dedicados do próprio mod com duração integral e intensidade proporcional à afinidade:
 
-| Efeito original | Efeito replicado (`oneinventorymanyregrets:*`) | Comportamento parcial |
+| Efeito original | Efeito replicado (`hivemind:*`) | Comportamento parcial |
 | --- | --- | --- |
 | Invisibilidade | `translucency` (Translucidez) | reduz o raio de detecção de mobs e aplica semitransparência visual proporcionalmente à afinidade |
 | Visão Noturna | `twilight_vision` (Visão Crepuscular) | clareia parcialmente a iluminação e névoa proporcionalmente à afinidade |
@@ -163,13 +165,13 @@ node scripts/validate-translations.mjs
 ./gradlew runClientGameTest
 ```
 
-No Linux, o CI executa o último comando com `xvfb-run` e renderização por software. O teste de cliente abre `OIMRSettingsScreen` em 640×360, verifica título narrável, acoplamento dos controles (`syncHotbar`/`MainHand`, `excludeCreative`/`wipeCreative`, `sharedMobSounds`/filtro/volume), rolagem, rodapé e defaults seguros de estado do cliente. Ele complementa os testes unitários e não substitui o roteiro manual de tela, HUD, TAB, áudio e multiplayer em [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
+No Linux, o CI executa o último comando com `xvfb-run` e renderização por software. O teste de cliente abre `HiveMindSettingsScreen` em 640×360, verifica título narrável, acoplamento dos controles (`syncHotbar`/`MainHand`, `excludeCreative`/`wipeCreative`, `sharedMobSounds`/filtro/volume, `sharedCaveSounds`, `syncAdvancements`, `visitorTutorialToasts`), largura dos rótulos, rolagem, rodapé, `InBedChatScreen` e defaults seguros de estado do cliente; capturas visuais de UI/chat/toasts e HUD podem ser geradas sob demanda via `scripts/capture-ui-screenshots.ps1` ou variáveis `HIVEMIND_UI_SCREENSHOTS_DIR` / `HIVEMIND_HUD_SCREENSHOTS_DIR`. Ele complementa os testes unitários e não substitui o roteiro manual de tela, HUD, TAB, áudio e multiplayer em [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
 
 Artefatos esperados:
 
 ```text
-build/libs/oneinventorymanyregrets-1.0.0.jar
-build/libs/oneinventorymanyregrets-1.0.0-sources.jar
+build/libs/hivemind-1.0.0.jar
+build/libs/hivemind-1.0.0-sources.jar
 ```
 
 ## Solução de problemas
@@ -184,23 +186,24 @@ Confirme exatamente as versões da tabela acima e teste sem outros mods além de
 
 ### Configuração não muda em servidor dedicado
 
-Edite `config/oneinventorymanyregrets.properties` e execute `/oimr settings reload` pelo console/RCON. O comando de jogador é deliberadamente bloqueado em servidor dedicado, inclusive para operadores.
+Edite `config/hivemind.properties` e execute `/hivemind settings reload` pelo console/RCON. O comando de jogador é deliberadamente bloqueado em servidor dedicado, inclusive para operadores.
 
 ### Itens mudaram ou foram dropados após desligar `sync*` ou trocar de equipe
 
-Ao desativar `syncHotbar`, `syncMainHand`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece na equipe de origem e o jogador passa a usar o estado da equipe de destino (e qualquer munição reservada em *draw* é devolvida ao grupo anterior).
+Ao desativar `syncHotbar`, `syncMainHand`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece no hive de origem e o jogador passa a usar o estado do hive de destino (e qualquer munição reservada em *draw* é devolvida ao hive anterior).
 
 ### Texto em inglês em outro idioma
 
-Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suportados. Os outros 143 JSONs são rascunhos experimentais, sem revisão humana garantida, e não são empacotados. A política, a fila de 45 chaves ausentes e o processo de contribuição estão em [TRANSLATIONS.md](TRANSLATIONS.md).
+Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suportados. Os outros 143 JSONs são rascunhos experimentais, sem revisão humana garantida, e não são empacotados. A política e o processo de contribuição estão em [TRANSLATIONS.md](TRANSLATIONS.md).
 
 ## Limitações conhecidas
 
-- a cobertura automatizada de cliente valida a tela de opções (`OIMRSettingsScreen` em 640×360, acoplamento de controles e rodapé) e estados puros de cliente em JUnit; HUD, TAB, áudio e variações visuais ainda exigem validação manual;
+- cada jogador participa de apenas um hive group por vez (por design, via vínculo único de equipe no placar ou `default`), enquanto um mundo/servidor suporta de 0 a N hive groups simultâneos;
+- a cobertura automatizada de cliente valida a tela de opções (`HiveMindSettingsScreen` em 640×360, acoplamento de controles e rodapé) e estados puros de cliente em JUnit; HUD, TAB, áudio e variações visuais ainda exigem validação manual;
 - clientes vanilla e combinações com outros mods ainda não foram validados;
-- os 143 rascunhos de idioma experimentais não são distribuídos e ainda precisam de revisão/procedência para futura promoção;
+- os 143 rascunhos de idioma experimentais não são distribuídos, possuem `206/230` chaves (faltam 24 chaves recentes de onboarding/join/menu além da terminologia pré-rename) e precisam de atualização/revisão/procedência para futura promoção;
 - a autoria/origem dos PNGs está inventariada, mas aguarda declaração explícita do titular;
-- hives e inventários pessoais persistidos não são expurgados automaticamente (o expurgo é manual via `/oimr cleanup dry-run|confirm`);
+- hive groups e inventários pessoais persistidos não são expurgados automaticamente (o expurgo é manual via `/hivemind cleanup dry-run|confirm`);
 - a homepage declarada nos metadados (`iakee.online`) não resolveu em DNS durante esta auditoria;
 - não há screenshots finais, changelog, notas de versão nem automação de publicação;
 - o ícone atual é um PNG 256×256 com fundo branco e lettering manual; sua adequação visual à loja ainda precisa de decisão do autor.
@@ -209,7 +212,7 @@ Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suporta
 
 1. Executar a matriz manual de cliente, áudio e multiplayer real ([docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md)) e validar compatibilidade com cliente vanilla/mods populares.
 2. Obter revisão humana antes de promover qualquer idioma experimental.
-4. Perfilar desempenho com grupos maiores (10–50 jogadores) e concluir a decomposição SOLID de `HiveMind`/`OIMRConfig`.
+4. Perfilar desempenho com grupos maiores (10–50 jogadores) e concluir a decomposição SOLID de `HiveMind`/`HiveMindConfig`.
 5. Produzir screenshots, ícone final, changelog e pipeline de release reproduzível.
 
 
@@ -240,7 +243,7 @@ Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapp
 ## Checklist de publicação
 
 - [x] Build reproduzido localmente com Java 25.
-- [x] 62 GameTests obrigatórios, 22 testes JUnit e 1 Client GameTest aprovados.
+- [x] 69 GameTests obrigatórios, 31 testes JUnit e Client GameTest aprovados.
 - [x] README de pré-publicação criado.
 - [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
 - [x] URL do código-fonte verificada.

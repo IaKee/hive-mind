@@ -1,6 +1,6 @@
 # Third-party notices and license scope
 
-The repository-level `LICENSE` applies to original One Inventory, Many Regrets material for which Giordano Souza (`iakee`) holds the rights. It does not relicense third-party software, Mojang/Minecraft content, or material whose provenance has not been established.
+The repository-level `LICENSE` applies to original Hive Mind (formerly One Inventory, Many Regrets) material for which Giordano Souza (`iakee`) holds the rights. It does not relicense third-party software, Mojang/Minecraft content, or material whose provenance has not been established.
 
 ## Distributed third-party material
 
