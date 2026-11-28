@@ -10,6 +10,7 @@ import net.iakee.hivemind.core.HiveMindLang;
 import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
+import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -21,12 +22,14 @@ import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -36,11 +39,20 @@ import java.util.regex.Pattern;
 public final class HiveManagementService {
     public static final String WORLD_DISPLAY_NAME = "world";
     private static final Pattern VALID_TEAM_NAME = Pattern.compile("^[a-zA-Z0-9_.+-]{1,32}$");
+    static final int MAX_FAILED_PASSWORD_ATTEMPTS = 3;
+    static final long BASE_PASSWORD_COOLDOWN_MS = 5_000L;
+    static final long MAX_PASSWORD_COOLDOWN_MS = 60_000L;
+    static final long RATE_LIMIT_NOTICE_INTERVAL_MS = 2_000L;
 
     private final HiveMindContexts.TeamLifecycle ctx;
+    private final PasswordRateLimiter passwordRateLimiter = new PasswordRateLimiter(System::currentTimeMillis);
 
     public HiveManagementService(HiveMindContexts.TeamLifecycle ctx) {
         this.ctx = ctx;
+    }
+
+    public void resetTransientState() {
+        this.passwordRateLimiter.clear();
     }
 
     public static String displayName(String hiveId) {
@@ -190,9 +202,26 @@ public final class HiveManagementService {
                 sendError(player, "hivemind.gui.error.invite_required", displayName(targetHiveId));
                 return;
             }
-            if (mode == HivePrivacyMode.PASSWORD && !targetHive.matchesPassword(password)) {
-                sendError(player, "hivemind.gui.error.wrong_password");
-                return;
+            if (mode == HivePrivacyMode.PASSWORD) {
+                long remainingMs = this.passwordRateLimiter.remainingCooldownMs(player.getUUID());
+                if (remainingMs > 0L) {
+                    if (this.passwordRateLimiter.shouldNotifyRateLimit(player.getUUID())) {
+                        long remainingSec = Math.max(1L, (remainingMs + 999L) / 1000L);
+                        sendError(player, "hivemind.gui.error.password_rate_limited", remainingSec);
+                    }
+                    return;
+                }
+                if (!targetHive.matchesPassword(password)) {
+                    long cooldownMs = this.passwordRateLimiter.recordFailure(player.getUUID());
+                    if (cooldownMs > 0L) {
+                        long remainingSec = Math.max(1L, (cooldownMs + 999L) / 1000L);
+                        sendError(player, "hivemind.gui.error.password_rate_limited", remainingSec);
+                    } else {
+                        sendError(player, "hivemind.gui.error.wrong_password");
+                    }
+                    return;
+                }
+                this.passwordRateLimiter.recordSuccess(player.getUUID());
             }
         }
 
@@ -319,7 +348,14 @@ public final class HiveManagementService {
     }
 
     public void handleUpdateSettings(ServerPlayer actor, String requestedHiveId, HiveSettings nextSettings) {
-        HiveSettings sanitized = (nextSettings != null ? nextSettings : HiveSettings.defaults()).sanitized();
+        handleUpdateSettings(actor, new HiveMindUpdateSettingsPayload(requestedHiveId, nextSettings));
+    }
+
+    public void handleUpdateSettings(ServerPlayer actor, HiveMindUpdateSettingsPayload payload) {
+        if (payload == null) {
+            return;
+        }
+        String requestedHiveId = payload.targetHiveId();
         String activeHiveId = this.ctx.resolvePlayerHiveId(actor);
         String targetHiveId = (requestedHiveId == null || requestedHiveId.isBlank()) ? activeHiveId : requestedHiveId;
 
@@ -329,10 +365,11 @@ public final class HiveManagementService {
                 syncStateToPlayer(actor);
                 return;
             }
-            HiveMindConfig.applyHiveSettings(sanitized);
-            HiveMindConfig.save();
-            this.ctx.teamLifecycle().onConfigChanged();
-            syncStateToAll();
+            HiveSettings next = payload.applyTo(HiveMindConfig.toHiveSettings()).sanitized();
+            if (!HiveMindConfig.applyHiveSettings(next)) {
+                sendSaveFailure(actor);
+            }
+            this.ctx.teamLifecycle().onConfigChanged(actor);
             return;
         }
 
@@ -348,11 +385,32 @@ public final class HiveManagementService {
             return;
         }
 
+        HiveSettings next = payload.applyTo(hive.effectiveSettings()).sanitized();
         hive.setCustomSettings(true);
-        hive.setSettings(sanitized);
+        hive.setSettings(next);
         data.setDirty();
         this.ctx.teamLifecycle().onHiveSettingsChanged(hive, actor);
         syncStateToAll();
+    }
+
+    public void handleUpdateVisitorToasts(ServerPlayer actor, boolean enabled) {
+        if (!HiveMindCommand.canUseCommands(actor)) {
+            sendError(actor, "hivemind.gui.error.host_only_settings");
+            syncStateToPlayer(actor);
+            return;
+        }
+        if (!HiveMindConfig.setVisitorTutorialToasts(enabled)) {
+            sendSaveFailure(actor);
+        }
+        syncStateToAll();
+    }
+
+    private static void sendSaveFailure(ServerPlayer actor) {
+        String reason = HiveMindConfig.getLastSaveErrorMessage();
+        if (reason == null || reason.isBlank()) {
+            reason = "I/O error";
+        }
+        sendError(actor, "hivemind.command.settings_save_failed", reason);
     }
 
     public void syncStateToPlayer(ServerPlayer player) {
@@ -387,6 +445,7 @@ public final class HiveManagementService {
         boolean canEditSettings = isLeader || isAdmin;
         boolean currentManaged = isWorldDefault || (currentHive != null && currentHive.isManaged());
         boolean departureDeletesHive = isLastTeamMember(player, currentHiveId, scoreboard);
+        boolean visitorTutorialToasts = HiveMindConfig.isVisitorTutorialToastsEnabled();
         HiveSettings effectiveSettings = currentHive != null ? currentHive.effectiveSettings() : HiveMindConfig.toHiveSettings();
 
         List<HiveMindStateSyncPayload.MemberSummary> currentMembers = buildMemberList(currentHiveId, currentHive, currentLeaderUuid);
@@ -407,6 +466,7 @@ public final class HiveManagementService {
             canEditSettings,
             currentManaged,
             departureDeletesHive,
+            visitorTutorialToasts,
             effectiveSettings,
             currentMembers,
             hives,
@@ -850,5 +910,76 @@ public final class HiveManagementService {
     private static void sendInfo(ServerPlayer player, String key, Object... args) {
         Component msg = HiveMindLang.translatable(key, args).withStyle(ChatFormatting.GREEN);
         player.sendSystemMessage(HiveMindLang.localizeForPlayer(msg, player));
+    }
+
+    /**
+     * Per-player password attempt rate limiter with exponential backoff cooldowns.
+     * Prevents brute-forcing and PBKDF2 CPU exhaustion from modified clients.
+     */
+    static final class PasswordRateLimiter {
+        private static final class AttemptState {
+            int consecutiveFailures;
+            int lockoutLevel;
+            long cooldownUntilMs;
+            long lastNoticeMs;
+        }
+
+        private final LongSupplier clockMs;
+        private final Map<UUID, AttemptState> attempts = new HashMap<>();
+
+        PasswordRateLimiter(LongSupplier clockMs) {
+            this.clockMs = clockMs;
+        }
+
+        long remainingCooldownMs(UUID playerUuid) {
+            AttemptState state = this.attempts.get(playerUuid);
+            if (state == null || state.cooldownUntilMs <= 0L) {
+                return 0L;
+            }
+            long now = this.clockMs.getAsLong();
+            return Math.max(0L, state.cooldownUntilMs - now);
+        }
+
+        boolean shouldNotifyRateLimit(UUID playerUuid) {
+            AttemptState state = this.attempts.get(playerUuid);
+            if (state == null) {
+                return false;
+            }
+            long now = this.clockMs.getAsLong();
+            if (now - state.lastNoticeMs >= RATE_LIMIT_NOTICE_INTERVAL_MS) {
+                state.lastNoticeMs = now;
+                return true;
+            }
+            return false;
+        }
+
+        long recordFailure(UUID playerUuid) {
+            long now = this.clockMs.getAsLong();
+            if (this.attempts.size() > 1024) {
+                this.attempts.entrySet().removeIf(entry ->
+                    entry.getValue().cooldownUntilMs <= now && now - entry.getValue().lastNoticeMs > MAX_PASSWORD_COOLDOWN_MS * 2
+                );
+            }
+            AttemptState state = this.attempts.computeIfAbsent(playerUuid, ignored -> new AttemptState());
+            state.consecutiveFailures++;
+            if (state.consecutiveFailures < MAX_FAILED_PASSWORD_ATTEMPTS) {
+                return 0L;
+            }
+            state.consecutiveFailures = 0;
+            int shift = Math.min(state.lockoutLevel, 10);
+            long cooldownMs = Math.min(MAX_PASSWORD_COOLDOWN_MS, BASE_PASSWORD_COOLDOWN_MS << shift);
+            state.lockoutLevel++;
+            state.cooldownUntilMs = now + cooldownMs;
+            state.lastNoticeMs = now;
+            return cooldownMs;
+        }
+
+        void recordSuccess(UUID playerUuid) {
+            this.attempts.remove(playerUuid);
+        }
+
+        void clear() {
+            this.attempts.clear();
+        }
     }
 }

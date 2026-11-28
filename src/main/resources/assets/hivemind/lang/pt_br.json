@@ -312,5 +312,12 @@
   "hivemind.gui.error.unmanaged_team": "'%1$s' é uma equipe definida pelo servidor; só o Host/OP pode colocar jogadores nela.",
   "hivemind.gui.error.unmanaged_team_locked": "Você está na equipe '%1$s', definida pelo servidor; só o Host/OP pode tirar você dela.",
   "hivemind.gui.locked_by_admin.tooltip": "Você está em uma equipe definida pelo servidor. Peça ao Host/OP para mover você.",
-  "hivemind.settings.server_unsynced_notice": "Este servidor não enviou as configurações do Hive Mind (o mod não está no servidor ou a conexão ainda está iniciando). As regras de compartilhamento não podem ser alteradas por aqui."
+  "hivemind.settings.server_unsynced_notice": "Este servidor não enviou as configurações do Hive Mind (o mod não está no servidor ou a conexão ainda está iniciando). As regras de compartilhamento não podem ser alteradas por aqui.",
+  "hivemind.gui.error.password_rate_limited": "Muitas tentativas de senha incorretas. Tente novamente em %1$ss.",
+  "hivemind.gui.password.show": "Mostrar",
+  "hivemind.gui.password.hide": "Ocultar",
+  "hivemind.gui.password.reuse_warning": "Aviso: não reutilize senhas pessoais; servidores sem criptografia enviam a senha em texto puro.",
+  "hivemind.settings.local_scope_notice": "Padrões locais: alterações aqui valem para mundos Singleplayer/LAN que você hospedar e não alteram servidores dedicados.",
+  "hivemind.settings.local_scope_notice.tooltip": "Para editar regras em um servidor dedicado, entre nele como OP (para 'world') ou como Líder da Hive.",
+  "hivemind.options.local_scope_tooltip": "Padrões locais para mundos Singleplayer/LAN que você hospedar (não altera servidores dedicados)."
 }

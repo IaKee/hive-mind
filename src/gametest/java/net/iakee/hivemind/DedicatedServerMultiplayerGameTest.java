@@ -198,8 +198,36 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         if (!ClientHiveState.isCurrentHiveLeader()) {
                             throw new AssertionError("Reconnecting offline leader must regain active leader status");
                         }
-                        ClientHiveActions.leaveHive();
+                        // Non-OP cannot toggle global visitorTutorialToasts.
+                        ClientHiveActions.updateVisitorTutorialToasts(false);
                     });
+                    reconnect.waitForServerboundPackets();
+                    reconnect.waitForClientboundPackets();
+                    serverCtx.runOnServer(server -> {
+                        if (!HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                            throw new AssertionError("Server must reject visitorTutorialToasts update from non-OP client");
+                        }
+                        var sp = server.getPlayerList().getPlayer(playerUuid);
+                        if (sp != null) {
+                            server.getPlayerList().op(sp.nameAndId());
+                        }
+                    });
+                    // Wait for OP state sync and verify OP can toggle visitorTutorialToasts on dedicated server (BL-021.09).
+                    context.runOnClient(mc -> ClientHiveActions.updateVisitorTutorialToasts(false));
+                    reconnect.waitForServerboundPackets();
+                    reconnect.waitForClientboundPackets();
+                    context.waitFor(mc -> !ClientHiveState.isVisitorTutorialToastsEnabled());
+                    serverCtx.runOnServer(server -> {
+                        if (HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                            throw new AssertionError("OP must be able to update server visitorTutorialToasts via C2S payload");
+                        }
+                        var sp = server.getPlayerList().getPlayer(playerUuid);
+                        if (sp != null) {
+                            server.getPlayerList().deop(sp.nameAndId());
+                        }
+                    });
+
+                    context.runOnClient(mc -> ClientHiveActions.leaveHive());
                     reconnect.waitForServerboundPackets();
                     reconnect.waitForClientboundPackets();
                     context.waitFor(mc ->

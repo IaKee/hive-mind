@@ -194,6 +194,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.itemBreakHandledStack.remove();
         this.lastCaveSoundGameTimes.clear();
         this.pendingInvites.clear();
+        this.hiveManagementService.resetTransientState();
     }
 
     @Override

@@ -32,6 +32,7 @@ class HiveMindStateSyncPayloadTest {
             false,
             false,
             true,
+            false,
             HiveSettings.defaults(),
             List.of(),
             List.of(new HiveMindStateSyncPayload.HiveSummary(
@@ -49,6 +50,7 @@ class HiveMindStateSyncPayloadTest {
         assertEquals(HiveMindStateSyncPayload.MAX_TEXT_LENGTH, decoded.hives().getFirst().displayName().length());
         assertFalse(decoded.currentHiveManaged());
         assertTrue(decoded.departureDeletesHive());
+        assertFalse(decoded.visitorTutorialToasts());
     }
 
     @Test

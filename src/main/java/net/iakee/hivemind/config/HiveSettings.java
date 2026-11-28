@@ -505,4 +505,29 @@ public record HiveSettings(
         int clean = Math.max(HiveMindConfig.MIN_AFFINITY, Math.min(HiveMindConfig.MAX_AFFINITY, percent));
         return new HiveSettings(this.sharedKnockback, this.sharedEnderPearl, this.sharedPortals, this.underwaterMuffle, this.sharedMobSounds, this.sharedMobSoundFilter, this.sharedMobSoundVolume, this.sharedCaveSounds, this.lavaDamageMode, this.underwaterBreathMode, this.dotDamageMode, this.comunism, this.friendlyPets, this.excludeCreativeFromDeath, this.wipeCreativeInventoryOnDeath, this.randomDeathLoot, this.hungerWeight, this.xpWeight, clean, this.syncEffects, this.syncAdvancements, this.syncHotbar, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots, this.syncMainHand, this.syncOffHand);
     }
+
+    public HiveSettings withIntSetting(String key, int value) {
+        return switch (key) {
+            case HiveMindConfig.KEY_AFFINITY -> withAffinity(value);
+            case HiveMindConfig.KEY_SHARED_MOB_SOUND_VOLUME -> withSharedMobSoundVolume(value);
+            default -> this;
+        };
+    }
+
+    public HiveSettings withFloatSetting(String key, float value) {
+        return switch (key) {
+            case HiveMindConfig.KEY_HUNGER_WEIGHT -> withHungerWeight(value);
+            case HiveMindConfig.KEY_XP_WEIGHT -> withXpWeight(value);
+            default -> this;
+        };
+    }
+
+    public HiveSettings withScalingModeSetting(String key, MultiMemberScalingMode mode) {
+        return switch (key) {
+            case HiveMindConfig.KEY_LAVA_DAMAGE_MODE -> withLavaDamageMode(mode);
+            case HiveMindConfig.KEY_UNDERWATER_BREATH_MODE -> withUnderwaterBreathMode(mode);
+            case HiveMindConfig.KEY_DOT_DAMAGE_MODE -> withDotDamageMode(mode);
+            default -> this;
+        };
+    }
 }

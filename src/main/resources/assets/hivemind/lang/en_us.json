@@ -312,5 +312,12 @@
   "hivemind.gui.error.unmanaged_team": "'%1$s' is a server-assigned team; only the Host/OP can move players into it.",
   "hivemind.gui.error.unmanaged_team_locked": "You are on the server-assigned team '%1$s'; only the Host/OP can move you out of it.",
   "hivemind.gui.locked_by_admin.tooltip": "You are on a server-assigned team. Ask the Host/OP to move you.",
-  "hivemind.settings.server_unsynced_notice": "This server has not sent Hive Mind settings (the mod is missing on the server or the connection is still starting). Sharing rules cannot be changed from here."
+  "hivemind.settings.server_unsynced_notice": "This server has not sent Hive Mind settings (the mod is missing on the server or the connection is still starting). Sharing rules cannot be changed from here.",
+  "hivemind.gui.error.password_rate_limited": "Too many failed password attempts. Try again in %1$ss.",
+  "hivemind.gui.password.show": "Show",
+  "hivemind.gui.password.hide": "Hide",
+  "hivemind.gui.password.reuse_warning": "Note: do not reuse personal passwords; non-encrypted servers send Hive passwords in plain text.",
+  "hivemind.settings.local_scope_notice": "Local defaults: changes here apply to Singleplayer/LAN worlds you host and do not change dedicated servers.",
+  "hivemind.settings.local_scope_notice.tooltip": "To edit rules on a dedicated server, join that server as an OP (for 'world') or as a Hive Leader.",
+  "hivemind.options.local_scope_tooltip": "Local defaults for Singleplayer/LAN worlds you host (does not change dedicated servers)."
 }

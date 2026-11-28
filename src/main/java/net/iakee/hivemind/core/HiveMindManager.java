@@ -180,6 +180,23 @@ public final class HiveMindManager {
         }
     }
 
+    public static void handleUpdateSettings(
+        ServerPlayer player,
+        net.iakee.hivemind.network.HiveMindUpdateSettingsPayload payload
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleUpdateSettings(player, payload);
+        }
+    }
+
+    public static void handleUpdateVisitorToasts(ServerPlayer player, boolean enabled) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleUpdateVisitorToasts(player, enabled);
+        }
+    }
+
     public static String getHiveId(ServerPlayer player) {
         PlayerTeam team = player.getTeam();
         return team != null ? HiveMindData.TEAM_HIVE_PREFIX + team.getName() : HiveMindData.DEFAULT_HIVE_ID;

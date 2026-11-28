@@ -3,9 +3,12 @@ package net.iakee.hivemind.client.gui;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveState;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,7 +27,10 @@ public abstract class HiveMindScreenBase extends Screen {
     protected static final int COLOR_TEXT_MUTED = 0xFFB0B8C8;
     protected static final int COLOR_TEXT_ACCENT = 0xFF6EE7B7;
     protected static final int COLOR_TEXT_GOLD = 0xFFFCD34D;
+    protected static final int COLOR_TEXT_WARNING = 0xFFFBBF24;
     protected static final int COLOR_TEXT_ERROR = 0xFFF87171;
+    protected static final int PASSWORD_TOGGLE_WIDTH = 56;
+    protected static final Component PASSWORD_REUSE_WARNING = Component.translatable("hivemind.gui.password.reuse_warning");
 
     protected final @Nullable Screen parent;
     protected int panelWidth = 310;
@@ -86,6 +92,38 @@ public abstract class HiveMindScreenBase extends Screen {
         if (subtitle != null) {
             guiGraphics.centeredText(this.font, subtitle, this.panelLeft + this.panelWidth / 2, this.panelTop + 23, COLOR_TEXT_MUTED);
         }
+    }
+
+    protected Button createPasswordMaskToggleButton(PasswordEditBox passwordBox, int x, int y) {
+        return Button.builder(
+                passwordMaskToggleLabel(passwordBox.isMasked()),
+                btn -> {
+                    passwordBox.toggleMasked();
+                    btn.setMessage(passwordMaskToggleLabel(passwordBox.isMasked()));
+                }
+            )
+            .bounds(x, y, PASSWORD_TOGGLE_WIDTH, 20)
+            .build();
+    }
+
+    private static Component passwordMaskToggleLabel(boolean masked) {
+        return Component.translatable(masked ? "hivemind.gui.password.show" : "hivemind.gui.password.hide");
+    }
+
+    protected int drawWrappedText(
+        GuiGraphicsExtractor g,
+        Component text,
+        int x,
+        int y,
+        int maxWidth,
+        int color
+    ) {
+        int currentY = y;
+        for (FormattedCharSequence line : this.font.split(text, maxWidth)) {
+            g.text(this.font, line, x, currentY, color);
+            currentY += this.font.lineHeight + 1;
+        }
+        return currentY;
     }
 
     protected static void drawBox(

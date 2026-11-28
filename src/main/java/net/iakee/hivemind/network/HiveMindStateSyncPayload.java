@@ -30,12 +30,53 @@ public record HiveMindStateSyncPayload(
     boolean canEditCurrentHiveSettings,
     boolean currentHiveManaged,
     boolean departureDeletesHive,
+    boolean visitorTutorialToasts,
     HiveSettings currentHiveSettings,
     List<MemberSummary> currentMembers,
     List<HiveSummary> hives,
     List<InviteSummary> pendingInvites,
     List<PlayerSummary> invitablePlayers
 ) implements CustomPacketPayload {
+    public HiveMindStateSyncPayload(
+        String currentHiveId,
+        String currentHiveDisplayName,
+        boolean isWorldDefault,
+        @Nullable UUID currentLeaderUuid,
+        String currentLeaderName,
+        HivePrivacyMode currentPrivacyMode,
+        boolean currentHasPassword,
+        boolean isServerAdmin,
+        boolean isCurrentHiveLeader,
+        boolean canEditCurrentHiveSettings,
+        boolean currentHiveManaged,
+        boolean departureDeletesHive,
+        HiveSettings currentHiveSettings,
+        List<MemberSummary> currentMembers,
+        List<HiveSummary> hives,
+        List<InviteSummary> pendingInvites,
+        List<PlayerSummary> invitablePlayers
+    ) {
+        this(
+            currentHiveId,
+            currentHiveDisplayName,
+            isWorldDefault,
+            currentLeaderUuid,
+            currentLeaderName,
+            currentPrivacyMode,
+            currentHasPassword,
+            isServerAdmin,
+            isCurrentHiveLeader,
+            canEditCurrentHiveSettings,
+            currentHiveManaged,
+            departureDeletesHive,
+            true,
+            currentHiveSettings,
+            currentMembers,
+            hives,
+            pendingInvites,
+            invitablePlayers
+        );
+    }
     public static final int MAX_LIST_ENTRIES = 512;
     /** Max characters for any string field; longer values are clipped on write so encoding never fails. */
     public static final int MAX_TEXT_LENGTH = 64;
@@ -81,6 +122,7 @@ public record HiveMindStateSyncPayload(
             in.readBoolean(),
             in.readBoolean(),
             in.readBoolean(),
+            in.readBoolean(),
             HiveSettings.STREAM_CODEC.decode(in),
             readMembers(in),
             readHives(in),
@@ -105,6 +147,7 @@ public record HiveMindStateSyncPayload(
         out.writeBoolean(this.canEditCurrentHiveSettings);
         out.writeBoolean(this.currentHiveManaged);
         out.writeBoolean(this.departureDeletesHive);
+        out.writeBoolean(this.visitorTutorialToasts);
         HiveSettings.STREAM_CODEC.encode(out, this.currentHiveSettings != null ? this.currentHiveSettings : HiveSettings.defaults());
 
         writeList(out, this.currentMembers, m -> {

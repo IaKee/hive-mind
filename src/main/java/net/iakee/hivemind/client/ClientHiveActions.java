@@ -3,6 +3,7 @@ package net.iakee.hivemind.client;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.network.HiveMindCreateHivePayload;
@@ -10,6 +11,7 @@ import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindJoinHivePayload;
 import net.iakee.hivemind.network.HiveMindUpdateHiveMetaPayload;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
+import net.iakee.hivemind.network.HiveMindUpdateVisitorToastsPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -144,8 +146,46 @@ public final class ClientHiveActions {
     }
 
     public static void updateHiveSettings(String targetHiveId, HiveSettings settings) {
+        sendSettingsUpdate(new HiveMindUpdateSettingsPayload(targetHiveId, settings));
+    }
+
+    public static void resetHiveSettings(String targetHiveId) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.resetDefaults(targetHiveId));
+    }
+
+    public static void updateHiveBooleanSetting(String targetHiveId, String key, boolean value) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.booleanDelta(targetHiveId, key, value));
+    }
+
+    public static void updateHiveIntSetting(String targetHiveId, String key, int value) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.intDelta(targetHiveId, key, value));
+    }
+
+    public static void updateHiveFloatSetting(String targetHiveId, String key, float value) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.floatDelta(targetHiveId, key, value));
+    }
+
+    public static void updateHiveMobSoundFilter(String targetHiveId, HiveMindConfig.MobSoundFilter filter) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.mobSoundFilterDelta(targetHiveId, filter));
+    }
+
+    public static void updateHiveScalingMode(
+        String targetHiveId,
+        String key,
+        HiveMindConfig.MultiMemberScalingMode mode
+    ) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.scalingModeDelta(targetHiveId, key, mode));
+    }
+
+    public static void updateVisitorTutorialToasts(boolean enabled) {
+        if (ClientPlayNetworking.canSend(HiveMindUpdateVisitorToastsPayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindUpdateVisitorToastsPayload(enabled));
+        }
+    }
+
+    public static void sendSettingsUpdate(HiveMindUpdateSettingsPayload payload) {
         if (ClientPlayNetworking.canSend(HiveMindUpdateSettingsPayload.TYPE)) {
-            ClientPlayNetworking.send(new HiveMindUpdateSettingsPayload(targetHiveId, settings));
+            ClientPlayNetworking.send(payload);
         }
     }
 

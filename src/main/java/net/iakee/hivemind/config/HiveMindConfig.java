@@ -32,9 +32,9 @@ public final class HiveMindConfig {
     public static final String KEY_EXCLUDE_CREATIVE_FROM_DEATH = "excludeCreativeFromDeath";
     public static final String KEY_WIPE_CREATIVE_INVENTORY_ON_DEATH = "wipeCreativeInventoryOnDeath";
     public static final String KEY_RANDOM_DEATH_LOOT = "randomDeathLoot";
-    static final String KEY_HUNGER_WEIGHT = "hungerWeight";
-    static final String KEY_XP_WEIGHT = "xpWeight";
-    static final String KEY_AFFINITY = "affinity";
+    public static final String KEY_HUNGER_WEIGHT = "hungerWeight";
+    public static final String KEY_XP_WEIGHT = "xpWeight";
+    public static final String KEY_AFFINITY = "affinity";
     public static final String KEY_SYNC_EFFECTS = "syncEffects";
     public static final String KEY_SYNC_ADVANCEMENTS = "syncAdvancements";
     public static final String KEY_SYNC_HOTBAR = "syncHotbar";

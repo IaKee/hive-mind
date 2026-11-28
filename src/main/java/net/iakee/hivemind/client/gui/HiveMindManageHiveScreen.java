@@ -8,7 +8,6 @@ import net.iakee.hivemind.config.HivePrivacyMode;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -21,7 +20,8 @@ import org.jspecify.annotations.Nullable;
 public final class HiveMindManageHiveScreen extends HiveMindScreenBase {
     private final @Nullable Screen rootParent;
     private HivePrivacyMode privacyMode;
-    private EditBox passwordBox;
+    private PasswordEditBox passwordBox;
+    private Button toggleMaskButton;
     private boolean initializedState = false;
     private @Nullable Component validationError = null;
 
@@ -66,12 +66,18 @@ public final class HiveMindManageHiveScreen extends HiveMindScreenBase {
         this.addRenderableWidget(privacyButton);
 
         String prevPwd = this.passwordBox != null ? this.passwordBox.getValue() : "";
-        this.passwordBox = new EditBox(this.font, x, this.panelTop + 86, innerWidth, 20, Component.translatable("hivemind.gui.password.label"));
+        boolean prevMasked = this.passwordBox == null || this.passwordBox.isMasked();
+        int pwdWidth = innerWidth - PASSWORD_TOGGLE_WIDTH - 4;
+        this.passwordBox = new PasswordEditBox(this.font, x, this.panelTop + 83, pwdWidth, 20, Component.translatable("hivemind.gui.password.label"));
         this.passwordBox.setMaxLength(64);
         this.passwordBox.setHint(Component.translatable("hivemind.gui.password.new_hint"));
+        this.passwordBox.setMasked(prevMasked);
         this.passwordBox.setValue(prevPwd);
         this.passwordBox.setResponder(v -> this.validationError = null);
         this.addRenderableWidget(this.passwordBox);
+
+        this.toggleMaskButton = createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, this.panelTop + 83);
+        this.addRenderableWidget(this.toggleMaskButton);
         updatePasswordBoxState();
 
         this.addRenderableWidget(
@@ -100,10 +106,14 @@ public final class HiveMindManageHiveScreen extends HiveMindScreenBase {
     }
 
     private void updatePasswordBoxState() {
+        boolean showPwd = this.privacyMode == HivePrivacyMode.PASSWORD;
         if (this.passwordBox != null) {
-            boolean showPwd = this.privacyMode == HivePrivacyMode.PASSWORD;
             this.passwordBox.visible = showPwd;
             this.passwordBox.active = showPwd;
+        }
+        if (this.toggleMaskButton != null) {
+            this.toggleMaskButton.visible = showPwd;
+            this.toggleMaskButton.active = showPwd;
         }
     }
 
@@ -132,11 +142,15 @@ public final class HiveMindManageHiveScreen extends HiveMindScreenBase {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
+        int x = this.panelLeft + 12;
+        int innerWidth = this.panelWidth - 24;
         if (this.privacyMode == HivePrivacyMode.PASSWORD) {
-            g.text(this.font, Component.translatable("hivemind.gui.password.label"), this.panelLeft + 12, this.panelTop + 74, COLOR_TEXT_MUTED);
+            g.text(this.font, Component.translatable("hivemind.gui.password.label"), x, this.panelTop + 72, COLOR_TEXT_MUTED);
+            drawWrappedText(g, PASSWORD_REUSE_WARNING, x, this.panelTop + 107, innerWidth, COLOR_TEXT_WARNING);
         }
         if (this.validationError != null) {
-            g.centeredText(this.font, this.validationError, this.panelLeft + this.panelWidth / 2, this.panelTop + 114, COLOR_TEXT_ERROR);
+            int errorY = Math.min(this.panelTop + 134, this.panelTop + this.panelHeight - 70);
+            g.centeredText(this.font, this.validationError, this.panelLeft + this.panelWidth / 2, errorY, COLOR_TEXT_ERROR);
         }
     }
 }

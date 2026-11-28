@@ -12,12 +12,20 @@ import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
 import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
+import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.ServerScoreboard;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.scores.PlayerTeam;
 
 import java.util.ArrayList;
@@ -310,6 +318,109 @@ public final class HiveManagementGameTests {
                 }
                 HiveMindData.get(server).removeHive(HiveMindData.TEAM_HIVE_PREFIX + teamName);
             }
+        }
+    }
+
+    /**
+     * BL-021.14: repeated wrong passwords trigger per-player rate-limiting cooldown without blocking other players.
+     */
+    @GameTest
+    public void passwordRateLimitBlocksBruteForcePerPlayer(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer leader = spawnTestPlayer(server, level, "VaultLead");
+        ServerPlayer brute = spawnTestPlayer(server, level, "VaultBrute");
+        ServerPlayer normal = spawnTestPlayer(server, level, "VaultNormal");
+        String vaultId = HiveMindData.TEAM_HIVE_PREFIX + "Vault";
+
+        try {
+            HiveMindManager.handleCreateHive(leader, "Vault", HivePrivacyMode.PASSWORD, "vaultpass");
+            HiveMind vault = HiveMindData.get(server).getIfPresent(vaultId);
+            helper.assertTrue(vault != null && !vault.isLegacyPasswordHash(), "New hive password must use PBKDF2 hash");
+
+            HiveMindManager.handleJoinHive(brute, vaultId, "bad1");
+            HiveMindManager.handleJoinHive(brute, vaultId, "bad2");
+            HiveMindManager.handleJoinHive(brute, vaultId, "bad3");
+            // 4th attempt during cooldown must fail even with the correct password.
+            HiveMindManager.handleJoinHive(brute, vaultId, "vaultpass");
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(brute)),
+                "Rate-limited player must be blocked during cooldown even with correct password");
+
+            // Another player is unaffected and can join with the correct password.
+            HiveMindManager.handleJoinHive(normal, vaultId, "vaultpass");
+            helper.assertTrue(vaultId.equals(HiveMindManager.getHiveId(normal)),
+                "Unaffected player must still be able to join password-protected hive");
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, leader, brute, normal);
+            var team = server.getScoreboard().getPlayerTeam("Vault");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(vaultId);
+        }
+    }
+
+    /**
+     * BL-021.09 / .16 / .19: world GUI settings deltas merge cleanly, drop unsynced slot items at OP's feet,
+     * and allow OP to update server-wide visitorTutorialToasts.
+     */
+    @GameTest
+    public void worldGuiSettingsDeltasInitiatorDropAndVisitorToastsWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        HiveSettings prevSettings = HiveMindConfig.toHiveSettings();
+        boolean prevToasts = HiveMindConfig.isVisitorTutorialToastsEnabled();
+        ServerPlayer admin = spawnTestPlayer(server, level, "WorldGuiOp");
+        ServerPlayer guest = spawnTestPlayer(server, level, "WorldGuiGuest");
+
+        try {
+            server.getPlayerList().op(admin.nameAndId());
+            BlockPos dropCheckPos = helper.absolutePos(new BlockPos(2, 2, 2));
+            admin.teleportTo(dropCheckPos.getX() + 0.5D, dropCheckPos.getY(), dropCheckPos.getZ() + 0.5D);
+            guest.teleportTo(dropCheckPos.getX() + 10.5D, dropCheckPos.getY(), dropCheckPos.getZ() + 0.5D);
+            admin.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+
+            // Non-OP cannot update global visitorTutorialToasts.
+            HiveMindManager.handleUpdateVisitorToasts(guest, false);
+            helper.assertTrue(HiveMindConfig.isVisitorTutorialToastsEnabled(),
+                "Non-OP must not be able to modify visitorTutorialToasts");
+
+            // OP disables visitorTutorialToasts and syncHelmet via delta payload -> helmet drops at OP's feet (BL-021.19).
+            HiveMindManager.handleUpdateVisitorToasts(admin, false);
+            helper.assertFalse(HiveMindConfig.isVisitorTutorialToastsEnabled(),
+                "OP must be able to update visitorTutorialToasts");
+
+            HiveMindManager.handleUpdateSettings(
+                admin,
+                HiveMindUpdateSettingsPayload.booleanDelta(HiveMindData.DEFAULT_HIVE_ID, HiveMindConfig.KEY_SYNC_HELMET, false)
+            );
+            HiveMindManager.handleUpdateSettings(
+                admin,
+                HiveMindUpdateSettingsPayload.booleanDelta(HiveMindData.DEFAULT_HIVE_ID, HiveMindConfig.KEY_SYNC_EFFECTS, false)
+            );
+
+            HiveSettings updated = HiveMindConfig.toHiveSettings();
+            helper.assertFalse(updated.syncHelmet(), "Delta update must disable syncHelmet");
+            helper.assertFalse(updated.syncEffects(), "Second delta update must preserve earlier syncHelmet change");
+
+            List<ItemEntity> droppedHelmets = level.getEntitiesOfClass(
+                ItemEntity.class,
+                new AABB(dropCheckPos).inflate(3.0D),
+                e -> e.getItem().is(Items.DIAMOND_HELMET)
+            );
+            helper.assertFalse(droppedHelmets.isEmpty(),
+                "Disabling world syncHelmet via GUI must drop the unsynced helmet at the OP initiator's feet");
+            droppedHelmets.forEach(Entity::discard);
+
+            helper.succeed();
+        } finally {
+            server.getPlayerList().deop(admin.nameAndId());
+            cleanupPlayers(server, admin, guest);
+            HiveMindConfig.applyHiveSettings(prevSettings);
+            HiveMindConfig.setVisitorTutorialToasts(prevToasts);
+            HiveMindManager.onConfigChanged(server);
         }
     }
 }

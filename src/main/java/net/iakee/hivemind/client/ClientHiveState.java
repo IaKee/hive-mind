@@ -115,6 +115,11 @@ public final class ClientHiveState {
         return s != null && !s.isWorldDefault() && s.departureDeletesHive();
     }
 
+    public static boolean isVisitorTutorialToastsEnabled() {
+        HiveMindStateSyncPayload s = state;
+        return s == null || s.visitorTutorialToasts();
+    }
+
     public static String getCurrentHiveId() {
         HiveMindStateSyncPayload s = state;
         return s != null ? s.currentHiveId() : HiveMindData.DEFAULT_HIVE_ID;

@@ -562,11 +562,15 @@ public final class TeamLifecycleService {
     }
 
     public void onConfigChanged() {
+        onConfigChanged(null);
+    }
+
+    public void onConfigChanged(@Nullable ServerPlayer initiator) {
         HiveSettings globalSettings = this.ctx.configStore().toHiveSettings();
         HiveMindConfig.SlotSyncState currentSlotSync = globalSettings.slotSyncState();
         if (!this.ctx.getLastAppliedSlotSync().equals(currentSlotSync)) {
             this.ctx.inventoryAndAmmo().prepareSlotSyncTransition(
-                null,
+                initiator,
                 this.ctx.getLastAppliedSlotSync(),
                 currentSlotSync
             );
@@ -574,7 +578,7 @@ public final class TeamLifecycleService {
         HiveMindData data = this.ctx.data();
         for (HiveMind hive : data.getAll()) {
             if (!hive.isCustomSettings()) {
-                applySettingsTransitionForHive(hive, null, globalSettings);
+                applySettingsTransitionForHive(hive, initiator, globalSettings);
             }
         }
         for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {

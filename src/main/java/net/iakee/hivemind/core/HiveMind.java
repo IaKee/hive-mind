@@ -25,6 +25,10 @@ import org.jspecify.annotations.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.security.spec.InvalidKeySpecException;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -50,6 +54,12 @@ public final class HiveMind {
     public static final int ENDER_CHEST_SIZE = 27;
     public static final int DEFAULT_AIR_SUPPLY = 300;
     public static final Codec<HiveMind> CODEC = HiveMindCodec.CODEC;
+
+    private static final String PBKDF2_PREFIX = "pbkdf2_sha256$";
+    private static final int PBKDF2_ITERATIONS = 120_000;
+    private static final int PBKDF2_SALT_BYTES = 16;
+    private static final int PBKDF2_KEY_BITS = 256;
+    private static final SecureRandom PASSWORD_RANDOM = new SecureRandom();
 
     private final String id;
     private boolean initialized;
@@ -234,11 +244,15 @@ public final class HiveMind {
         return this.passwordHash != null && !this.passwordHash.isEmpty();
     }
 
+    public boolean isLegacyPasswordHash() {
+        return hasPassword() && !this.passwordHash.startsWith(PBKDF2_PREFIX);
+    }
+
     public void setPassword(@Nullable String rawPassword) {
         if (rawPassword == null || rawPassword.isEmpty()) {
             this.passwordHash = "";
         } else {
-            this.passwordHash = hashPassword(this.id, rawPassword);
+            this.passwordHash = hashPassword(rawPassword);
         }
     }
 
@@ -249,16 +263,75 @@ public final class HiveMind {
         if (candidate == null) {
             return false;
         }
-        return this.passwordHash.equals(hashPassword(this.id, candidate));
+        if (this.passwordHash.startsWith(PBKDF2_PREFIX)) {
+            return verifyPbkdf2Password(this.passwordHash, candidate);
+        }
+        if (verifyLegacySha256Password(this.id, this.passwordHash, candidate)) {
+            // Migrate saved legacy SHA-256 hashes to PBKDF2 with random salt on first successful check.
+            this.passwordHash = hashPassword(candidate);
+            return true;
+        }
+        return false;
     }
 
-    private static String hashPassword(String hiveId, String rawPassword) {
+    public static String hashPassword(String rawPassword) {
+        byte[] salt = new byte[PBKDF2_SALT_BYTES];
+        PASSWORD_RANDOM.nextBytes(salt);
+        byte[] derived = derivePbkdf2(rawPassword, salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS);
+        HexFormat hex = HexFormat.of();
+        return PBKDF2_PREFIX + PBKDF2_ITERATIONS + "$" + hex.formatHex(salt) + "$" + hex.formatHex(derived);
+    }
+
+    static String legacySha256Hash(String hiveId, String rawPassword) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] bytes = digest.digest(("hivemind:" + hiveId + ":" + rawPassword).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(bytes);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static boolean verifyPbkdf2Password(String storedHash, String candidate) {
+        String[] parts = storedHash.split("\\$", 5);
+        if (parts.length != 4 || !"pbkdf2_sha256".equals(parts[0])) {
+            return false;
+        }
+        try {
+            int iterations = Integer.parseInt(parts[1]);
+            if (iterations < 1000 || iterations > 1_000_000) {
+                return false;
+            }
+            HexFormat hex = HexFormat.of();
+            byte[] salt = hex.parseHex(parts[2]);
+            byte[] expected = hex.parseHex(parts[3]);
+            if (salt.length == 0 || expected.length == 0) {
+                return false;
+            }
+            byte[] actual = derivePbkdf2(candidate, salt, iterations, expected.length * 8);
+            return MessageDigest.isEqual(actual, expected);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static boolean verifyLegacySha256Password(String hiveId, String storedHash, String candidate) {
+        String candidateHex = legacySha256Hash(hiveId, candidate);
+        return MessageDigest.isEqual(
+            candidateHex.getBytes(StandardCharsets.UTF_8),
+            storedHash.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    private static byte[] derivePbkdf2(String rawPassword, byte[] salt, int iterations, int keyBits) {
+        PBEKeySpec spec = new PBEKeySpec(rawPassword.toCharArray(), salt, iterations, keyBits);
+        try {
+            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            return factory.generateSecret(spec).getEncoded();
+        } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
+        } finally {
+            spec.clearPassword();
         }
     }
 

@@ -6,10 +6,14 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientUnderwaterState;
 import net.iakee.hivemind.client.HiveMindSettingsScreen;
+import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
+import net.iakee.hivemind.client.gui.PasswordEditBox;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.network.DamageIconType;
 import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
@@ -20,6 +24,8 @@ import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.network.chat.Component;
 
 import java.nio.file.Files;
@@ -178,16 +184,34 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     }
                 }
 
-                // 3d. Verify Affinity section explicitly marks experimental status
-                findWidgetByPrefix(
+                // 3d. Verify Affinity section explicitly marks experimental status + deferred slider commit (BL-021.10)
+                AbstractWidget affinityWidget = findWidgetByPrefix(
                     optionWidgets,
                     "hivemind.settings.affinity.ui",
                     100,
                     Component.translatable("hivemind.settings.affinity.linked_tag")
                 );
                 findWidgetByPrefix(optionWidgets, "hivemind.settings.affinity.experimental_notice");
+                if (affinityWidget instanceof AbstractSliderButton affinitySlider) {
+                    MouseButtonInfo leftBtn = new MouseButtonInfo(0, 0);
+                    double dragX = affinitySlider.getX() + affinitySlider.getWidth() / 2.0D;
+                    double dragY = affinitySlider.getY() + affinitySlider.getHeight() / 2.0D;
+                    affinitySlider.onClick(new MouseButtonEvent(dragX, dragY, leftBtn), false);
+                    affinitySlider.mouseDragged(new MouseButtonEvent(dragX, dragY, leftBtn), 0.0D, 0.0D);
+                    if (HiveMindConfig.getAffinityPercent() != 100) {
+                        throw new AssertionError("Slider must NOT persist/send updates while still dragging");
+                    }
+                    affinitySlider.onRelease(new MouseButtonEvent(dragX, dragY, leftBtn));
+                    if (HiveMindConfig.getAffinityPercent() == 100) {
+                        throw new AssertionError("Slider must apply value upon release");
+                    }
+                    HiveMindConfig.resetToDefaults();
+                } else {
+                    throw new AssertionError("Expected AbstractSliderButton for Affinity");
+                }
 
-                // 3e. Verify Manage Hives and Ko-fi Support buttons are present on Settings screen
+                // 3e. Verify Manage Hives, Ko-fi Support, and Local Scope notice (TD-013) on Title Screen
+                findWidgetByPrefix(optionWidgets, "hivemind.settings.local_scope_notice");
                 findWidgetByPrefix(optionWidgets, "hivemind.settings.manage_hives");
                 findWidgetByPrefix(optionWidgets, "hivemind.settings.kofi");
 
@@ -213,6 +237,57 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     throw new AssertionError("ClientHudFeedState damage entry validation failed");
                 }
                 ClientHudFeedState.reset();
+            });
+
+            // 5b. Verify masked PasswordEditBox and Show/Hide toggle in HiveMindCreateHiveScreen (BL-021.14)
+            context.setScreen(() -> {
+                Minecraft mc = Minecraft.getInstance();
+                return new HiveMindCreateHiveScreen(mc.gui.screen(), mc.gui.screen());
+            });
+            context.waitForScreen(HiveMindCreateHiveScreen.class);
+            context.runOnClient(minecraft -> {
+                Screen createScreen = minecraft.gui.screen();
+                if (!(createScreen instanceof HiveMindCreateHiveScreen)) {
+                    throw new AssertionError("Expected HiveMindCreateHiveScreen");
+                }
+                PasswordEditBox passwordBox = null;
+                CycleButton<?> privacyBtn = null;
+                Button toggleMaskBtn = null;
+                String showLabel = Component.translatable("hivemind.gui.password.show").getString();
+                for (var child : createScreen.children()) {
+                    if (child instanceof AbstractWidget widget) {
+                        assertWidgetInViewport(widget, createScreen.width, createScreen.height);
+                    }
+                    if (child instanceof PasswordEditBox box) {
+                        passwordBox = box;
+                    } else if (child instanceof CycleButton<?> cycle
+                        && cycle.getMessage().getString().startsWith(Component.translatable("hivemind.gui.privacy.label").getString())) {
+                        privacyBtn = cycle;
+                    } else if (child instanceof Button btn && showLabel.equals(btn.getMessage().getString())) {
+                        toggleMaskBtn = btn;
+                    }
+                }
+                if (passwordBox == null || privacyBtn == null || toggleMaskBtn == null) {
+                    throw new AssertionError("Expected PasswordEditBox, privacy CycleButton, and Show toggle button");
+                }
+                // Switch access mode until PASSWORD becomes active.
+                for (int i = 0; i < HivePrivacyMode.values().length && !passwordBox.visible; i++) {
+                    pressButton(privacyBtn);
+                }
+                if (!passwordBox.visible || !toggleMaskBtn.visible) {
+                    throw new AssertionError("PasswordEditBox and Show toggle must become visible in PASSWORD mode");
+                }
+                passwordBox.setValue("secret99");
+                if (!passwordBox.isMasked()) {
+                    throw new AssertionError("PasswordEditBox must start masked");
+                }
+                if (passwordBox.createNarrationMessage().getString().contains("secret99")) {
+                    throw new AssertionError("Masked PasswordEditBox narration must not expose plaintext password");
+                }
+                toggleMaskBtn.onPress(new KeyEvent(0, 0, 0));
+                if (passwordBox.isMasked()) {
+                    throw new AssertionError("Pressing Show button must unmask PasswordEditBox");
+                }
             });
 
             context.setScreen(TitleScreen::new);

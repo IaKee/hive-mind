@@ -36,6 +36,7 @@ class ClientHiveStateTest {
             false,
             true,
             false,
+            false,
             HiveSettings.defaults().withAffinity(50),
             List.of(new HiveMindStateSyncPayload.MemberSummary(aliceUuid, "Alice", true, true)),
             List.of(),
@@ -49,6 +50,7 @@ class ClientHiveStateTest {
         assertFalse(ClientHiveState.isCurrentHiveLeader());
         assertFalse(ClientHiveState.isServerAdmin());
         assertFalse(ClientHiveState.canEditCurrentHiveSettings(null));
+        assertFalse(ClientHiveState.isVisitorTutorialToastsEnabled());
         assertEquals(50, ClientHiveState.getCurrentHiveSettings().affinity());
     }
 

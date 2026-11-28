@@ -47,6 +47,7 @@ public final class HiveMindNetworking {
         PayloadTypeRegistry.serverboundPlay().register(HiveMindHiveActionPayload.TYPE, HiveMindHiveActionPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateHiveMetaPayload.TYPE, HiveMindUpdateHiveMetaPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateSettingsPayload.TYPE, HiveMindUpdateSettingsPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateVisitorToastsPayload.TYPE, HiveMindUpdateVisitorToastsPayload.STREAM_CODEC);
 
         ServerPlayNetworking.registerGlobalReceiver(
             HiveMindCaveSoundPayload.TYPE,
@@ -97,8 +98,14 @@ public final class HiveMindNetworking {
             HiveMindUpdateSettingsPayload.TYPE,
             (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateSettings(
                 context.player(),
-                payload.targetHiveId(),
-                payload.settings()
+                payload
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindUpdateVisitorToastsPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateVisitorToasts(
+                context.player(),
+                payload.enabled()
             ))
         );
 
