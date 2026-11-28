@@ -138,6 +138,20 @@ public abstract class LivingEntityMixin implements HiveLivingEntityAccess {
         }
     }
 
+    @WrapOperation(
+        method = "push(Lnet/minecraft/world/entity/Entity;)V",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/LivingEntity;isSleeping()Z"
+        )
+    )
+    private boolean oimr$allowPushingGroundSleeper(LivingEntity instance, Operation<Boolean> original) {
+        if (this.oimr$groundSleeping) {
+            return false;
+        }
+        return original.call(instance);
+    }
+
     @Inject(method = "stopSleeping", at = @At("HEAD"))
     private void oimr$captureGroundSleepBeforeStop(
         CallbackInfo ci,
@@ -157,12 +171,6 @@ public abstract class LivingEntityMixin implements HiveLivingEntityAccess {
             LivingEntity self = (LivingEntity) (Object) this;
             if (!self.level().isClientSide() && self instanceof ServerPlayer sp) {
                 OIMRNetworking.sendGroundSleepUpdate(sp, false, Direction.NORTH);
-                Vec3 pos = sp.position();
-                double lowerY = pos.y - 0.125D;
-                if (Math.abs((pos.y - Math.floor(pos.y)) - 0.125D) < 0.01D
-                    && sp.level().noBlockCollision(sp, sp.getDimensions(Pose.STANDING).makeBoundingBox(pos.x, lowerY, pos.z))) {
-                    sp.setPos(pos.x, lowerY, pos.z);
-                }
             }
         }
     }

@@ -31,8 +31,13 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
@@ -973,6 +978,142 @@ public class TeleportAndAudioGameTests {
     }
 
     @GameTest
+    public void testGroundSleepPreservesFallDamageMovementAndMobAggro(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = helper.getLevel();
+        TestPlayerHandle aliceHandle = spawnTestPlayerWithChannel(server, level, "SleepFallAlice");
+        TestPlayerHandle bobHandle = spawnTestPlayerWithChannel(server, level, "SleepFallBob");
+        ServerPlayer alice = aliceHandle.player();
+        ServerPlayer bob = bobHandle.player();
+        BlockPos bedHead = helper.absolutePos(new BlockPos(2, 2, 2));
+        BlockPos bedFoot = bedHead.south();
+        BlockPos bobFloor = helper.absolutePos(new BlockPos(8, 2, 8));
+        Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+        var defaultClock = level.dimensionType().defaultClock().orElseThrow();
+        long prevTime = server.clockManager().getInstance(defaultClock).totalTicks();
+        try {
+            helper.assertTrue(zombie != null, "Expected Zombie to spawn");
+            helper.setTime(14000L);
+            level.environmentAttributes().invalidateTickCache();
+            level.updateSkyBrightness();
+
+            level.setBlockAndUpdate(bedHead.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(bedFoot.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(
+                bedFoot,
+                Blocks.BED.red().defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH)
+                    .setValue(net.minecraft.world.level.block.BedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.FOOT)
+            );
+            level.setBlockAndUpdate(
+                bedHead,
+                Blocks.BED.red().defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH)
+                    .setValue(net.minecraft.world.level.block.BedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.HEAD)
+            );
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    level.setBlockAndUpdate(bobFloor.offset(dx, -1, dz), Blocks.STONE.defaultBlockState());
+                    for (int dy = 0; dy <= 14; dy++) {
+                        level.setBlockAndUpdate(bobFloor.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+                    }
+                }
+            }
+
+            alice.teleportTo(bedHead.getX() + 0.5, bedHead.getY() + 0.5625, bedHead.getZ() + 0.5);
+            double startY = bobFloor.getY() + 12.0;
+            bob.teleportTo(bobFloor.getX() + 0.5, startY, bobFloor.getZ() + 0.5);
+            acknowledgePendingTeleports(bob, bobHandle.channel());
+            bob.setOnGround(false);
+            bob.fallDistance = 4.0F;
+            bob.setDeltaMovement(0.0, -0.5, 0.0);
+
+            var hit = new BlockHitResult(Vec3.atCenterOf(bedHead), Direction.UP, bedHead, false);
+            level.getBlockState(bedHead).useWithoutItem(level, alice, hit);
+
+            helper.assertTrue(alice.isSleeping() && bob.isSleeping(), "Both players must enter sleep");
+            helper.assertTrue(bob.getY() >= startY - 0.1,
+                "Ground sleep must not snap mid-air player to floor (got y=" + bob.getY() + ")");
+            helper.assertTrue(bob.fallDistance >= 4.0F,
+                "Ground sleep must not reset accumulated fallDistance (got " + bob.fallDistance + ")");
+            helper.assertTrue(bob.getDeltaMovement().y < -0.1,
+                "Ground sleep must not zero vertical velocity (got " + bob.getDeltaMovement().y + ")");
+
+            // Mid-air movement packet must NOT be rejected or teleported back while ground-sleeping
+            double midY = bobFloor.getY() + 6.0;
+            bob.connection.tick();
+            bob.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+            bob.connection.handleMovePlayer(
+                new ServerboundMovePlayerPacket.Pos(bobFloor.getX() + 0.5, midY, bobFloor.getZ() + 0.5, false, false)
+            );
+            helper.assertTrue(Math.abs(bob.getY() - midY) < 0.1,
+                "Ground-sleeping player must fall freely instead of being frozen at startY (got y=" + bob.getY() + ")");
+            helper.assertTrue(bob.isSleeping(), "Player must remain sleeping while falling before impact");
+
+            // Landing on ground must apply normal fall damage and wake both players
+            float healthBeforeImpact = bob.getHealth();
+            bob.connection.tick();
+            bob.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+            bob.connection.handleMovePlayer(
+                new ServerboundMovePlayerPacket.Pos(bobFloor.getX() + 0.5, bobFloor.getY(), bobFloor.getZ() + 0.5, true, false)
+            );
+            helper.assertTrue(bob.getHealth() < healthBeforeImpact,
+                "Ground-sleeping player must take normal fall damage on impact (before="
+                    + healthBeforeImpact + ", after=" + bob.getHealth() + ")");
+            helper.assertFalse(bob.isSleeping(), "Fall damage on landing must wake Bob");
+            helper.assertFalse(alice.isSleeping(), "Fall damage waking Bob must also wake Alice");
+
+            // Re-sleep on the ground and verify hostile mob targeting and attack work normally
+            bob.setHealth(bob.getMaxHealth());
+            alice.setHealth(alice.getMaxHealth());
+            bob.damageCooldownTime = 0;
+            alice.damageCooldownTime = 0;
+            bob.setOnGround(true);
+            level.getBlockState(bedHead).useWithoutItem(level, alice, hit);
+            helper.assertTrue(bob.isSleeping(), "Bob must enter ground sleep for mob aggro check");
+
+            zombie.setPos(bobFloor.getX() + 1.0, bobFloor.getY(), bobFloor.getZ() + 0.5);
+            level.addFreshEntity(zombie);
+            TargetingConditions combat = TargetingConditions.forCombat().range(16.0);
+            helper.assertTrue(combat.test(level, zombie, bob),
+                "Hostile mob must be able to target ground-sleeping player");
+            helper.assertTrue(zombie.isWithinMeleeAttackRange(bob),
+                "Hostile mob must be within melee attack range of ground-sleeping player");
+            helper.assertTrue(zombie.doHurtTarget(level, bob),
+                "Hostile mob must be able to melee-attack ground-sleeping player");
+            helper.assertFalse(bob.isSleeping(), "Zombie hit must wake ground-sleeping player");
+            helper.assertFalse(alice.isSleeping(), "Zombie hit waking Bob must also wake Alice");
+
+            helper.succeed();
+        } finally {
+            if (zombie != null && !zombie.isRemoved()) {
+                zombie.discard();
+            }
+            if (alice.isSleeping()) {
+                alice.stopSleepInBed(true, false);
+            }
+            if (bob.isSleeping()) {
+                bob.stopSleepInBed(true, false);
+            }
+            level.setBlockAndUpdate(bedHead, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(bedFoot, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(bedHead.below(), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(bedFoot.below(), Blocks.AIR.defaultBlockState());
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    for (int dy = -1; dy <= 14; dy++) {
+                        level.setBlockAndUpdate(bobFloor.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+                    }
+                }
+            }
+            helper.setTime(prevTime);
+            level.environmentAttributes().invalidateTickCache();
+            level.updateSkyBrightness();
+            cleanupPlayers(server, alice, bob);
+        }
+    }
+
+    @GameTest
     public void testCaveSoundPropagationAndToggle(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel level = helper.getLevel();
@@ -1092,5 +1233,27 @@ public class TeleportAndAudioGameTests {
             }
         }
         return last;
+    }
+
+    private static void acknowledgePendingTeleports(ServerPlayer player, EmbeddedChannel channel) {
+        ClientboundPlayerPositionPacket latest = null;
+        Object msg;
+        while ((msg = channel.outboundMessages().poll()) != null) {
+            if (msg instanceof ClientboundPlayerPositionPacket pkt) {
+                latest = pkt;
+            }
+        }
+        if (latest != null) {
+            player.connection.resetPosition();
+            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
+                latest.id(),
+                latest.change().position().x,
+                latest.change().position().y,
+                latest.change().position().z,
+                latest.change().yRot(),
+                latest.change().xRot()
+            ));
+            channel.outboundMessages().clear();
+        }
     }
 }

@@ -43,6 +43,7 @@
 		"client.FogRendererMixin",
 		"client.GuiItemRenderStateMixin",
 		"client.GuiRendererMixin",
+		"client.InBedChatScreenMixin",
 		"client.LavaFogEnvironmentMixin",
 		"client.LevelExtractorMixin",
 		"client.LightmapRenderStateExtractorMixin",

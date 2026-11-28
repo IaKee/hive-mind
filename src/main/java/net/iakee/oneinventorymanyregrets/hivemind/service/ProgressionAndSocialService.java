@@ -37,8 +37,6 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.scores.PlayerTeam;
 import org.jspecify.annotations.Nullable;
 
@@ -203,7 +201,76 @@ public final class ProgressionAndSocialService {
         }
     }
 
-    public record GroundSleepPlacement(Vec3 targetPos, BlockPos sleepBlockPos, Direction orientation) {
+    private static void startGroundSleep(ServerPlayer player) {
+        if (player.isPassenger()) {
+            player.stopRiding();
+        }
+        if (player.isUsingItem()) {
+            player.stopUsingItem();
+        }
+        if (player.isFallFlying()) {
+            player.stopFallFlying();
+        }
+
+        Direction orientation = findGroundSleepOrientation(player);
+        ((HiveLivingEntityAccess) player).oimr$setGroundSleeping(true, orientation);
+        ((HivePlayerProgressAccess) player).oimr$setSleepCounter(0);
+        player.setPose(Pose.SLEEPING);
+        player.setSleepingPos(player.blockPosition());
+        player.resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
+        OIMRNetworking.sendGroundSleepUpdate(player, true, orientation);
+        player.level().updateSleepingPlayerList();
+    }
+
+    public static Direction findGroundSleepOrientation(ServerPlayer player) {
+        ServerLevel level = player.level();
+        Direction preferred = Direction.fromYRot(player.getYRot()).getOpposite();
+        if (preferred.getAxis() == Direction.Axis.Y) {
+            preferred = Direction.NORTH;
+        }
+        Direction[] directions = {
+            preferred,
+            preferred.getClockWise(),
+            preferred.getCounterClockWise(),
+            preferred.getOpposite()
+        };
+
+        double headX = player.getX();
+        double floorY = player.getY();
+        double sleepY = floorY + 0.125D;
+        double headZ = player.getZ();
+
+        for (Direction dir : directions) {
+            if (isSleepPoseWallFree(level, player, headX, sleepY, headZ, dir)
+                && hasSafeFloorSupport(level, player, headX, floorY, headZ, dir)) {
+                return dir;
+            }
+        }
+        for (Direction dir : directions) {
+            if (isSleepPoseWallFree(level, player, headX, sleepY, headZ, dir)) {
+                return dir;
+            }
+        }
+        return preferred;
+    }
+
+    private static boolean isSleepPoseWallFree(
+        ServerLevel level,
+        ServerPlayer player,
+        double headX,
+        double sleepY,
+        double headZ,
+        Direction orientation
+    ) {
+        Direction towardFeet = orientation.getOpposite();
+        double footX = headX + towardFeet.getStepX() * 1.35D;
+        double footZ = headZ + towardFeet.getStepZ() * 1.35D;
+        double minX = Math.min(headX, footX) - 0.25D;
+        double maxX = Math.max(headX, footX) + 0.25D;
+        double minZ = Math.min(headZ, footZ) - 0.25D;
+        double maxZ = Math.max(headZ, footZ) + 0.25D;
+        AABB bodyBox = new AABB(minX, sleepY, minZ, maxX, sleepY + 0.45D, maxZ);
+        return level.noBlockCollision(player, bodyBox);
     }
 
     public void onPlayerStartedSleeping(ServerPlayer source) {
@@ -312,168 +379,6 @@ public final class ProgressionAndSocialService {
             combined = OIMRLang.translatable("death.oimr.list.sep", combined, players.get(i).getDisplayName());
         }
         return OIMRLang.translatable("death.oimr.list.end", combined, players.getLast().getDisplayName());
-    }
-
-    private static void startGroundSleep(ServerPlayer player) {
-        if (player.isPassenger()) {
-            player.stopRiding();
-        }
-        if (player.isUsingItem()) {
-            player.stopUsingItem();
-        }
-        if (player.isFallFlying()) {
-            player.stopFallFlying();
-        }
-
-        GroundSleepPlacement placement = findGroundSleepPlacement(player);
-        ((HiveLivingEntityAccess) player).oimr$setGroundSleeping(true, placement.orientation());
-        ((HivePlayerProgressAccess) player).oimr$setSleepCounter(0);
-        player.setPos(placement.targetPos().x, placement.targetPos().y, placement.targetPos().z);
-        player.setPose(Pose.SLEEPING);
-        player.setSleepingPos(placement.sleepBlockPos());
-        player.setDeltaMovement(Vec3.ZERO);
-        player.resetFallDistance();
-        player.resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
-        if (player.connection != null) {
-            player.connection.teleport(
-                placement.targetPos().x,
-                placement.targetPos().y,
-                placement.targetPos().z,
-                player.getYRot(),
-                player.getXRot()
-            );
-        }
-        OIMRNetworking.sendGroundSleepUpdate(player, true, placement.orientation());
-        player.level().updateSleepingPlayerList();
-    }
-
-    public static GroundSleepPlacement findGroundSleepPlacement(ServerPlayer player) {
-        ServerLevel level = player.level();
-        double floorY = resolveFloorY(level, player);
-        BlockPos basePos = BlockPos.containing(player.getX(), floorY + 0.05D, player.getZ());
-        Direction preferred = Direction.fromYRot(player.getYRot()).getOpposite();
-        if (preferred.getAxis() == Direction.Axis.Y) {
-            preferred = Direction.NORTH;
-        }
-        Direction[] directions = {
-            preferred,
-            preferred.getClockWise(),
-            preferred.getCounterClockWise(),
-            preferred.getOpposite()
-        };
-
-        double sleepY = floorY + 0.125D;
-        double baseHeadX = basePos.getX() + 0.5D;
-        double baseHeadZ = basePos.getZ() + 0.5D;
-
-        for (Direction dir : directions) {
-            if (isSleepPoseWallFree(level, player, baseHeadX, sleepY, baseHeadZ, dir)
-                && hasSafeFloorSupport(level, player, baseHeadX, floorY, baseHeadZ, dir)) {
-                return new GroundSleepPlacement(new Vec3(baseHeadX, sleepY, baseHeadZ), basePos, dir);
-            }
-        }
-        for (Direction dir : directions) {
-            if (isSleepPoseWallFree(level, player, baseHeadX, sleepY, baseHeadZ, dir)) {
-                return new GroundSleepPlacement(new Vec3(baseHeadX, sleepY, baseHeadZ), basePos, dir);
-            }
-        }
-
-        boolean baseHeadFree = isHeadSpotWallFree(level, player, baseHeadX, sleepY, baseHeadZ);
-        int[][] offsets = {
-            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
-            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
-        };
-        for (boolean requireFloor : new boolean[] { true, false }) {
-            for (int[] offset : offsets) {
-                BlockPos candidatePos = basePos.offset(offset[0], 0, offset[1]);
-                double candX = candidatePos.getX() + 0.5D;
-                double candZ = candidatePos.getZ() + 0.5D;
-                if (isHazardousBlock(level, candidatePos)) {
-                    continue;
-                }
-                if (baseHeadFree && !canStepWithoutPassingWall(level, player, baseHeadX, sleepY, baseHeadZ, candX, candZ)) {
-                    continue;
-                }
-                for (Direction dir : directions) {
-                    if (isSleepPoseWallFree(level, player, candX, sleepY, candZ, dir)
-                        && (!requireFloor || hasSafeFloorSupport(level, player, candX, floorY, candZ, dir))) {
-                        return new GroundSleepPlacement(new Vec3(candX, sleepY, candZ), candidatePos, dir);
-                    }
-                }
-            }
-        }
-
-        if (baseHeadFree) {
-            return new GroundSleepPlacement(new Vec3(baseHeadX, sleepY, baseHeadZ), basePos, preferred);
-        }
-        return new GroundSleepPlacement(new Vec3(player.getX(), sleepY, player.getZ()), basePos, preferred);
-    }
-
-    private static double resolveFloorY(ServerLevel level, ServerPlayer player) {
-        double currentY = player.getY();
-        if (player.onGround() || player.isInWater() || player.isInLava() || player.getAbilities().flying) {
-            return currentY;
-        }
-        AABB scanBox = player.getBoundingBox().setMinY(currentY - 3.0D).setMaxY(currentY + 1.0E-4D);
-        double bestTopY = Double.NEGATIVE_INFINITY;
-        for (VoxelShape shape : level.getBlockCollisions(player, scanBox)) {
-            double maxY = shape.max(Direction.Axis.Y);
-            if (maxY <= currentY + 1.0E-4D && maxY > bestTopY) {
-                bestTopY = maxY;
-            }
-        }
-        if (Double.isFinite(bestTopY)) {
-            BlockPos surfacePos = BlockPos.containing(player.getX(), bestTopY + 0.05D, player.getZ());
-            if (!isHazardousBlock(level, surfacePos)) {
-                return bestTopY;
-            }
-        }
-        return currentY;
-    }
-
-    private static boolean isSleepPoseWallFree(
-        ServerLevel level,
-        ServerPlayer player,
-        double headX,
-        double sleepY,
-        double headZ,
-        Direction orientation
-    ) {
-        Direction towardFeet = orientation.getOpposite();
-        double footX = headX + towardFeet.getStepX() * 1.35D;
-        double footZ = headZ + towardFeet.getStepZ() * 1.35D;
-        double minX = Math.min(headX, footX) - 0.25D;
-        double maxX = Math.max(headX, footX) + 0.25D;
-        double minZ = Math.min(headZ, footZ) - 0.25D;
-        double maxZ = Math.max(headZ, footZ) + 0.25D;
-        AABB bodyBox = new AABB(minX, sleepY, minZ, maxX, sleepY + 0.45D, maxZ);
-        return level.noBlockCollision(player, bodyBox);
-    }
-
-    private static boolean isHeadSpotWallFree(
-        ServerLevel level,
-        ServerPlayer player,
-        double headX,
-        double sleepY,
-        double headZ
-    ) {
-        AABB headBox = new AABB(headX - 0.25D, sleepY, headZ - 0.25D, headX + 0.25D, sleepY + 0.45D, headZ + 0.25D);
-        return level.noBlockCollision(player, headBox);
-    }
-
-    private static boolean canStepWithoutPassingWall(
-        ServerLevel level,
-        ServerPlayer player,
-        double fromX,
-        double sleepY,
-        double fromZ,
-        double toX,
-        double toZ
-    ) {
-        double midX = (fromX + toX) * 0.5D;
-        double midZ = (fromZ + toZ) * 0.5D;
-        AABB midBox = new AABB(midX - 0.25D, sleepY, midZ - 0.25D, midX + 0.25D, sleepY + 0.45D, midZ + 0.25D);
-        return level.noBlockCollision(player, midBox);
     }
 
     private static boolean hasSafeFloorSupport(

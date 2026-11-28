@@ -9,6 +9,17 @@ Only these languages are reviewed, supported, and included in release JARs:
 
 Every other JSON under `src/main/resources/assets/oneinventorymanyregrets/lang/` is an **unreviewed experimental draft**. Those drafts have not received guaranteed human review, have no confirmed translator provenance, and are excluded from release artifacts by `processResources` in `build.gradle`. Their presence in the source tree is not a claim of support or a grant of rights beyond any rights that their respective contributors can establish.
 
+## Current coverage
+
+As of 27 November 2026, the language directory matches the Minecraft 26.3 / asset-index 34 locale set used by this project:
+
+- 145 locale files in total;
+- 206 reference keys in `en_us`;
+- 2 reviewed release languages with 206/206 keys;
+- 143 experimental drafts with 206/206 keys.
+
+The 143 experimental drafts were generated via automated translation as temporary placeholders. They are structurally complete, but are still drafts: completeness does not imply linguistic accuracy, human review, or release support.
+
 ## Automated validation
 
 Run:
@@ -25,61 +36,16 @@ node scripts/validate-translations.mjs --strict-all
 
 Placeholder order may change through positional forms (`%1$s`, `%2$s`), but the index and conversion type must remain compatible with the English reference.
 
-## Experimental backlog
+## Updating experimental drafts
 
-As of 26 November 2026, each of the 143 experimental drafts has 149 of the 194 reference keys. The missing set is:
+`scripts/update-experimental-translations.mjs` finds keys that are present in `en_us` but absent from experimental locale files. It supports:
 
-- settings introduced or completed by the item-integrity and hazard work:
-  - `oimr.settings.sync_effects`
-  - `oimr.settings.sync_effects.tooltip`
-  - `oimr.settings.random_death_loot`
-  - `oimr.settings.random_death_loot.tooltip`
-  - `oimr.settings.scaling_mode.1x`
-  - `oimr.settings.scaling_mode.nx`
-  - `oimr.settings.lava_damage_mode`
-  - `oimr.settings.lava_damage_mode.tooltip`
-  - `oimr.settings.underwater_breath_mode`
-  - `oimr.settings.underwater_breath_mode.tooltip`
-  - `oimr.settings.dot_damage_mode`
-  - `oimr.settings.dot_damage_mode.tooltip`
-- partial-affinity effects:
-  - `effect.oneinventorymanyregrets.translucency`
-  - `effect.oneinventorymanyregrets.twilight_vision`
-  - `effect.oneinventorymanyregrets.aquatic_respiration`
-  - `effect.oneinventorymanyregrets.cushioned_fall`
-  - `effect.oneinventorymanyregrets.faint_glow`
-  - `effect.oneinventorymanyregrets.ember_ward`
-  - `effect.oneinventorymanyregrets.partial_levitation`
-  - `effect.oneinventorymanyregrets.fluid_grace`
-  - `effect.oneinventorymanyregrets.conduit_echo`
-  - `effect.oneinventorymanyregrets.nautilus_echo`
-  - `effect.oneinventorymanyregrets.fast_walking`
-  - `effect.oneinventorymanyregrets.heavy_step`
-  - `effect.oneinventorymanyregrets.nimble_hands`
-  - `effect.oneinventorymanyregrets.weary_hands`
-  - `effect.oneinventorymanyregrets.might_surge`
-  - `effect.oneinventorymanyregrets.feeble_grip`
-  - `effect.oneinventorymanyregrets.spring_step`
-  - `effect.oneinventorymanyregrets.warding_aura`
-  - `effect.oneinventorymanyregrets.minor_fortune`
-  - `effect.oneinventorymanyregrets.minor_jinx`
-- shared-audio settings:
-  - `oimr.settings.shared_mob_sound_filter`
-  - `oimr.settings.shared_mob_sound_filter.tooltip`
-  - `oimr.settings.shared_mob_sound_filter.all`
-  - `oimr.settings.shared_mob_sound_filter.hostile`
-  - `oimr.settings.shared_mob_sound_filter.neutral`
-  - `oimr.settings.shared_mob_sound_filter.none`
-  - `oimr.settings.shared_mob_sound_volume`
-  - `oimr.settings.shared_mob_sound_volume.tooltip`
-- operational messages:
-  - `oimr.command.settings_reload_failed`
-  - `oimr.command.settings_reload_applied_not_persisted`
-  - `oimr.command.settings_save_failed`
-  - `oimr.command.cleanup.dry_run`
-  - `oimr.command.cleanup.executed`
+```text
+node scripts/update-experimental-translations.mjs --dry-run
+node scripts/update-experimental-translations.mjs --only=fr_fr,de_de
+```
 
-The validator is the authoritative source when the English file changes; this dated list documents the current review queue rather than replacing the automated comparison.
+When missing keys require a network translation, the script sends only their English source values to Google Translate. Run that mode only with explicit authorization to disclose those strings. English novelty locales use local transformations, and selected same-language regional variants reuse an already-complete local source. Constructed languages (`jbo_en`, `qya_aa`, `tlh_aa`, `tok`, and `vp_vl`) deliberately fail automatic updates and require manual translation instead of an English fallback. Always review the generated diff and run the strict validator afterward.
 
 ## Contributing a translation
 

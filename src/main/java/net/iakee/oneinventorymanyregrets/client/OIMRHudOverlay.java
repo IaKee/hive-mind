@@ -29,6 +29,10 @@ public final class OIMRHudOverlay {
 
     private static final Identifier FOOD_FULL_SPRITE = Identifier.withDefaultNamespace("hud/food_full");
     private static final Identifier AIR_BUBBLE_SPRITE = Identifier.withDefaultNamespace("hud/air");
+    // Same sprites as the vanilla health bar: the outlined container, then the red fill on top.
+    private static final Identifier DAMAGE_HEART_CONTAINER_SPRITE = Identifier.withDefaultNamespace("hud/heart/container");
+    private static final Identifier DAMAGE_HEART_FULL_SPRITE = Identifier.withDefaultNamespace("hud/heart/full");
+    private static final Identifier DAMAGE_HEART_HALF_SPRITE = Identifier.withDefaultNamespace("hud/heart/half");
 
     private static final int ROW_HEIGHT = 11;
     private static final int ROW_GAP = 2;
@@ -40,7 +44,11 @@ public final class OIMRHudOverlay {
     private static final int PADDING_X = 2;
     private static final int GAP_ICON_AMOUNT = 3;
     private static final int GAP_AMOUNT_NAME = 3;
+    private static final int GAP_AMOUNT_HEARTS = 2;
+    private static final int GAP_HEARTS_NAME = 3;
     private static final int GAP_AMOUNT_DRUMSTICK = 1;
+    private static final int HEART_STEP = 8;
+    private static final int MAX_DAMAGE_HEARTS = 10;
 
     private static final int COLOR_DAMAGE = 0xFF5555;
     private static final int COLOR_FOOD_GAIN = 0x55FF55;
@@ -95,7 +103,22 @@ public final class OIMRHudOverlay {
             String playerName = entry.playerName();
             int amountWidth = font.width(amountText);
             int nameWidth = font.width(playerName);
-            int totalWidth = PADDING_X + ICON_SIZE + GAP_ICON_AMOUNT + amountWidth + GAP_AMOUNT_NAME + nameWidth + PADDING_X;
+            int damageUnits = damageUnits(entry.amount());
+            int visibleHeartUnits = Math.min(damageUnits, MAX_DAMAGE_HEARTS * 2);
+            int heartCount = (visibleHeartUnits + 1) / 2;
+            int heartsWidth = heartCount == 0 ? 0 : ICON_SIZE + (heartCount - 1) * HEART_STEP;
+            boolean heartsOverflow = damageUnits > MAX_DAMAGE_HEARTS * 2;
+            int overflowWidth = heartsOverflow ? font.width("+") : 0;
+            int totalWidth = PADDING_X
+                + ICON_SIZE
+                + GAP_ICON_AMOUNT
+                + amountWidth
+                + GAP_AMOUNT_HEARTS
+                + heartsWidth
+                + overflowWidth
+                + GAP_HEARTS_NAME
+                + nameWidth
+                + PADDING_X;
 
             int rowBottomY = Math.round(baseBottomY + entry.verticalOffsetPx(ROW_STEP));
             int rowTopY = rowBottomY - ROW_HEIGHT;
@@ -115,7 +138,35 @@ public final class OIMRHudOverlay {
             cursorX += ICON_SIZE + GAP_ICON_AMOUNT;
 
             graphics.text(font, amountText, cursorX, rowTopY + 2, withAlpha(alphaByte, COLOR_DAMAGE), true);
-            cursorX += amountWidth + GAP_AMOUNT_NAME;
+            cursorX += amountWidth + GAP_AMOUNT_HEARTS;
+
+            for (int heartIndex = 0; heartIndex < heartCount; heartIndex++) {
+                boolean isHalfHeart = heartIndex == heartCount - 1 && (visibleHeartUnits & 1) != 0;
+                graphics.blitSprite(
+                    RenderPipelines.GUI_TEXTURED,
+                    DAMAGE_HEART_CONTAINER_SPRITE,
+                    cursorX + heartIndex * HEART_STEP,
+                    rowTopY + 1,
+                    ICON_SIZE,
+                    ICON_SIZE,
+                    withAlpha(alphaByte, 0xFFFFFF)
+                );
+                graphics.blitSprite(
+                    RenderPipelines.GUI_TEXTURED,
+                    isHalfHeart ? DAMAGE_HEART_HALF_SPRITE : DAMAGE_HEART_FULL_SPRITE,
+                    cursorX + heartIndex * HEART_STEP,
+                    rowTopY + 1,
+                    ICON_SIZE,
+                    ICON_SIZE,
+                    withAlpha(alphaByte, 0xFFFFFF)
+                );
+            }
+            cursorX += heartsWidth;
+            if (heartsOverflow) {
+                graphics.text(font, "+", cursorX, rowTopY + 2, withAlpha(alphaByte, COLOR_DAMAGE), true);
+                cursorX += overflowWidth;
+            }
+            cursorX += GAP_HEARTS_NAME;
 
             graphics.text(font, playerName, cursorX, rowTopY + 2, withAlpha(alphaByte, COLOR_NAME), true);
         }
@@ -266,8 +317,19 @@ public final class OIMRHudOverlay {
         if (!Float.isFinite(amount) || amount >= 10000.0F) {
             return "-999+";
         }
-        float display = (amount > 0.0F && amount < 0.1F) ? 0.1F : amount;
-        return "-" + NUMBER_FORMAT.format(display);
+        return "-" + damageUnits(amount);
+    }
+
+    /**
+     * Converts health points into the same discrete units used by the vanilla HUD:
+     * one displayed damage unit is half a heart. Partial units round up because the
+     * health bar already shows any positive remainder as a damaged half-heart.
+     */
+    public static int damageUnits(float amount) {
+        if (!Float.isFinite(amount)) {
+            return 999;
+        }
+        return Math.max(0, (int) Math.ceil(amount));
     }
 
     public static String formatFoodAmount(int recoveredFoodPoints) {

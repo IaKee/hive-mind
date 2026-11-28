@@ -27,7 +27,7 @@ Complete this checklist against the release-candidate JAR, not development class
 
 ## HUD and TAB overlay
 
-- [ ] With two linked players, cause melee, projectile, fire, lava, fall, drowning, magic, explosion, starvation, and void damage; verify icon, name, amount, ordering, fade, and five-entry cap.
+- [ ] With two linked players, cause melee, projectile, fire, lava, fall, drowning, magic, explosion, starvation, and void damage; verify icon, name, half-heart damage amount, full/half heart strip (vanilla health-bar hearts with outline), ordering, fade, ten-heart overflow marker, and five-entry cap.
 - [ ] Eat food and lose breath from the remote player; verify right-side indicators, stacking, pause behavior, and no stale entries after disconnect/world change.
 - [ ] Open TAB at affinity 0%, partial, 100%, and above-100 hunger weight; verify values, colors, icons, alignment, spectator rows, and long player names.
 - [ ] Repeat at every target resolution/GUI scale and with chat, boss bar, subtitles, status effects, and scoreboards visible; check overlap.

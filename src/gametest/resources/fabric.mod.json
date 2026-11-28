@@ -14,7 +14,8 @@
       "net.iakee.oneinventorymanyregrets.PersistenceAndConfigGameTests"
     ],
     "fabric-client-gametest": [
-      "net.iakee.oneinventorymanyregrets.OIMRClientGameTests"
+      "net.iakee.oneinventorymanyregrets.OIMRClientGameTests",
+      "net.iakee.oneinventorymanyregrets.HudDamageIconScreenshotGameTest"
     ]
   },
   "depends": {

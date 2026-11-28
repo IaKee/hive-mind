@@ -15,6 +15,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.OptionsList;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.KeyEvent;
@@ -153,6 +155,15 @@ public final class OIMRClientGameTests implements FabricClientGameTest {
                     throw new AssertionError("Re-enabling Sync Advancements must restore config");
                 }
 
+                // 3d. Verify Affinity section explicitly marks experimental status
+                findWidgetByPrefix(
+                    optionWidgets,
+                    "oimr.settings.affinity.ui",
+                    100,
+                    Component.translatable("oimr.settings.affinity.linked_tag")
+                );
+                findWidgetByPrefix(optionWidgets, "oimr.settings.affinity.experimental_notice");
+
                 // 4. Scroll the options list to the bottom and confirm footer Reset/Done stay inside 640x360
                 OptionsList list = findOptionsList(settingsScreen);
                 list.setScrollAmount(Double.MAX_VALUE);
@@ -189,6 +200,29 @@ public final class OIMRClientGameTests implements FabricClientGameTest {
                     if (minecraft.player == null || minecraft.level == null) {
                         throw new AssertionError("Expected LocalPlayer and ClientLevel after joining singleplayer world");
                     }
+
+                    // Verify InBedChatScreen wake-up chat ignores < 5 char WASD+space combos and preserves real messages
+                    InBedChatScreen wasdWake = new InBedChatScreen("wa d", false);
+                    minecraft.gui.setScreen(wasdWake);
+                    wasdWake.onPlayerWokeUp();
+                    if (minecraft.gui.screen() != null) {
+                        throw new AssertionError("Wake-up chat with 'wa d' must close instead of staying open");
+                    }
+
+                    InBedChatScreen longWasdWake = new InBedChatScreen("wasdw", false);
+                    minecraft.gui.setScreen(longWasdWake);
+                    longWasdWake.onPlayerWokeUp();
+                    if (!(minecraft.gui.screen() instanceof ChatScreen) || minecraft.gui.screen() instanceof InBedChatScreen) {
+                        throw new AssertionError("Wake-up chat with 5+ chars ('wasdw') must keep ChatScreen open");
+                    }
+
+                    InBedChatScreen realMsgWake = new InBedChatScreen("oi", false);
+                    minecraft.gui.setScreen(realMsgWake);
+                    realMsgWake.onPlayerWokeUp();
+                    if (!(minecraft.gui.screen() instanceof ChatScreen) || minecraft.gui.screen() instanceof InBedChatScreen) {
+                        throw new AssertionError("Wake-up chat with non-WASD text ('oi') must keep ChatScreen open");
+                    }
+                    minecraft.gui.setScreen(null);
                 });
             }
         } finally {

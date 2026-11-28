@@ -43,4 +43,21 @@ public final class ClientGroundSleepState {
     public static void reset() {
         GROUND_SLEEP_ORIENTATIONS.clear();
     }
+
+    /**
+     * Returns true when a wake-up chat input string should be discarded instead of keeping chat open
+     * (fewer than 5 characters consisting solely of W/A/S/D and spaces).
+     */
+    public static boolean shouldIgnoreWakeUpChatText(@Nullable String text) {
+        if (text == null || text.isEmpty() || text.length() >= 5) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = Character.toLowerCase(text.charAt(i));
+            if (c != 'w' && c != 'a' && c != 's' && c != 'd' && c != ' ') {
+                return false;
+            }
+        }
+        return true;
+    }
 }

@@ -48,69 +48,7 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
 
     @Override
     protected void addOptions() {
-        // Section 1: Bond & Scaling
-        this.list.addHeader(Component.translatable("oimr.settings.section.bond"));
-
-        AffinitySlider affinitySlider = new AffinitySlider(310, 20, OIMRConfig.getAffinityPercent());
-        affinitySlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.affinity.tooltip")));
-        this.list.addBig(affinitySlider);
-
-        this.affinityDamageIndicator = new MultiLineTextWidget(
-            buildAffinityHeartIndicatorText(OIMRConfig.getAffinityPercent()),
-            this.font
-        ).setMaxWidth(310).setCentered(true);
-        this.affinityDamageIndicator.setTooltip(Tooltip.create(Component.translatable("oimr.settings.affinity.heart_indicator.tooltip")));
-        this.list.addBig(this.affinityDamageIndicator);
-
-        WeightSlider hungerSlider = new WeightSlider(
-            150,
-            20,
-            "oimr.settings.hunger_weight",
-            OIMRConfig.getHungerWeight(),
-            OIMRConfig::setHungerWeight
-        );
-        hungerSlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.hunger_weight.tooltip")));
-
-        WeightSlider xpSlider = new WeightSlider(
-            150,
-            20,
-            "oimr.settings.xp_weight",
-            OIMRConfig.getXpWeight(),
-            OIMRConfig::setXpWeight
-        );
-        xpSlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.xp_weight.tooltip")));
-        this.list.addSmall(hungerSlider, xpSlider);
-
-        boolean isHostMenu = this.minecraft == null
-            || this.minecraft.level == null
-            || this.minecraft.getSingleplayerServer() != null;
-        if (isHostMenu) {
-            CycleButton<Boolean> syncEffectsButton = CycleButton.onOffBuilder(OIMRConfig.isSyncEffectsEnabled())
-                .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.sync_effects.tooltip")))
-                .create(
-                    0,
-                    0,
-                    310,
-                    20,
-                    Component.translatable("oimr.settings.sync_effects"),
-                    (button, value) -> applyBooleanSetting(OIMRConfig.KEY_SYNC_EFFECTS, value)
-                );
-            this.list.addBig(syncEffectsButton);
-        }
-
-        CycleButton<Boolean> syncAdvancementsButton = CycleButton.onOffBuilder(OIMRConfig.isSyncAdvancementsEnabled())
-            .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.sync_advancements.tooltip")))
-            .create(
-                0,
-                0,
-                310,
-                20,
-                Component.translatable("oimr.settings.sync_advancements"),
-                (button, value) -> applyBooleanSetting(OIMRConfig.KEY_SYNC_ADVANCEMENTS, value)
-            );
-        this.list.addBig(syncAdvancementsButton);
-
-        // Section 2: Synced Inventory & Equipment
+        // Section 1: Synced Inventory & Equipment
         this.list.addHeader(Component.translatable("oimr.settings.section.slots"));
 
         MultiLineTextWidget dupWarning = new MultiLineTextWidget(
@@ -164,13 +102,97 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
             smallToggle("oimr.settings.sync_boots", "oimr.settings.sync_boots.tooltip", OIMRConfig.isSyncBootsEnabled(), OIMRConfig.KEY_SYNC_BOOTS)
         );
 
-        // Section 3: Combat & Death Rules
+        // Section 2: Progression & Scaling
+        this.list.addHeader(Component.translatable("oimr.settings.section.progression"));
+
+        WeightSlider hungerSlider = new WeightSlider(
+            150,
+            20,
+            "oimr.settings.hunger_weight",
+            OIMRConfig.getHungerWeight(),
+            OIMRConfig::setHungerWeight
+        );
+        hungerSlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.hunger_weight.tooltip")));
+
+        WeightSlider xpSlider = new WeightSlider(
+            150,
+            20,
+            "oimr.settings.xp_weight",
+            OIMRConfig.getXpWeight(),
+            OIMRConfig::setXpWeight
+        );
+        xpSlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.xp_weight.tooltip")));
+        this.list.addSmall(hungerSlider, xpSlider);
+
+        CycleButton<Boolean> syncAdvancementsButton = CycleButton.onOffBuilder(OIMRConfig.isSyncAdvancementsEnabled())
+            .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.sync_advancements.tooltip")))
+            .create(
+                0,
+                0,
+                310,
+                20,
+                Component.translatable("oimr.settings.sync_advancements"),
+                (button, value) -> applyBooleanSetting(OIMRConfig.KEY_SYNC_ADVANCEMENTS, value)
+            );
+        this.list.addBig(syncAdvancementsButton);
+
+        boolean isHostMenu = this.minecraft == null
+            || this.minecraft.level == null
+            || this.minecraft.getSingleplayerServer() != null;
+        if (isHostMenu) {
+            CycleButton<Boolean> syncEffectsButton = CycleButton.onOffBuilder(OIMRConfig.isSyncEffectsEnabled())
+                .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.sync_effects.tooltip")))
+                .create(
+                    0,
+                    0,
+                    310,
+                    20,
+                    Component.translatable("oimr.settings.sync_effects"),
+                    (button, value) -> applyBooleanSetting(OIMRConfig.KEY_SYNC_EFFECTS, value)
+                );
+            this.list.addBig(syncEffectsButton);
+        }
+
+        // Section 3: Combat & Hazards
         this.list.addHeader(Component.translatable("oimr.settings.section.combat"));
 
         this.list.addSmall(
             smallToggle("oimr.settings.shared_knockback", "oimr.settings.shared_knockback.tooltip", OIMRConfig.isSharedKnockbackEnabled(), OIMRConfig.KEY_SHARED_KNOCKBACK),
             smallToggle("oimr.settings.friendly_pets", "oimr.settings.friendly_pets.tooltip", OIMRConfig.isFriendlyPetsEnabled(), OIMRConfig.KEY_FRIENDLY_PETS)
         );
+
+        CycleButton<OIMRConfig.MultiMemberScalingMode> lavaModeButton = smallScalingModeCycle(
+            "oimr.settings.lava_damage_mode",
+            "oimr.settings.lava_damage_mode.tooltip",
+            OIMRConfig.getLavaDamageMode(),
+            OIMRConfig::setLavaDamageMode
+        );
+        CycleButton<OIMRConfig.MultiMemberScalingMode> dotModeButton = smallScalingModeCycle(
+            "oimr.settings.dot_damage_mode",
+            "oimr.settings.dot_damage_mode.tooltip",
+            OIMRConfig.getDotDamageMode(),
+            OIMRConfig::setDotDamageMode
+        );
+        this.list.addSmall(lavaModeButton, dotModeButton);
+
+        CycleButton<OIMRConfig.MultiMemberScalingMode> underwaterBreathModeButton = CycleButton.<OIMRConfig.MultiMemberScalingMode>builder(
+                value -> Component.translatable(value.translationKey()),
+                OIMRConfig.getUnderwaterBreathMode()
+            )
+            .withValues(OIMRConfig.MultiMemberScalingMode.values())
+            .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.underwater_breath_mode.tooltip")))
+            .create(
+                0,
+                0,
+                310,
+                20,
+                Component.translatable("oimr.settings.underwater_breath_mode"),
+                (button, value) -> applySetting(() -> OIMRConfig.setUnderwaterBreathMode(value))
+            );
+        this.list.addBig(underwaterBreathModeButton);
+
+        // Section 4: Death Rules
+        this.list.addHeader(Component.translatable("oimr.settings.section.death"));
 
         boolean excludeCreative = OIMRConfig.isExcludeCreativeFromDeathEnabled();
         CycleButton<Boolean> excludeCreativeButton = CycleButton.onOffBuilder(excludeCreative)
@@ -209,36 +231,6 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
             );
         this.list.addBig(randomDeathLootButton);
 
-        CycleButton<OIMRConfig.MultiMemberScalingMode> lavaModeButton = smallScalingModeCycle(
-            "oimr.settings.lava_damage_mode",
-            "oimr.settings.lava_damage_mode.tooltip",
-            OIMRConfig.getLavaDamageMode(),
-            OIMRConfig::setLavaDamageMode
-        );
-        CycleButton<OIMRConfig.MultiMemberScalingMode> dotModeButton = smallScalingModeCycle(
-            "oimr.settings.dot_damage_mode",
-            "oimr.settings.dot_damage_mode.tooltip",
-            OIMRConfig.getDotDamageMode(),
-            OIMRConfig::setDotDamageMode
-        );
-        this.list.addSmall(lavaModeButton, dotModeButton);
-
-        CycleButton<OIMRConfig.MultiMemberScalingMode> underwaterBreathModeButton = CycleButton.<OIMRConfig.MultiMemberScalingMode>builder(
-                value -> Component.translatable(value.translationKey()),
-                OIMRConfig.getUnderwaterBreathMode()
-            )
-            .withValues(OIMRConfig.MultiMemberScalingMode.values())
-            .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.underwater_breath_mode.tooltip")))
-            .create(
-                0,
-                0,
-                310,
-                20,
-                Component.translatable("oimr.settings.underwater_breath_mode"),
-                (button, value) -> applySetting(() -> OIMRConfig.setUnderwaterBreathMode(value))
-            );
-        this.list.addBig(underwaterBreathModeButton);
-
         CycleButton<Boolean> comunismButton = CycleButton.onOffBuilder(OIMRConfig.isComunismEnabled())
             .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.comunism.tooltip")))
             .create(
@@ -251,13 +243,18 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
             );
         this.list.addBig(comunismButton);
 
-        // Section 4: Teleport & Sensory
+        // Section 5: Teleport & Audio
         this.list.addHeader(Component.translatable("oimr.settings.section.world_audio"));
 
         this.list.addSmall(
             smallToggle("oimr.settings.shared_ender_pearl", "oimr.settings.shared_ender_pearl.tooltip", OIMRConfig.isSharedEnderPearlEnabled(), OIMRConfig.KEY_SHARED_ENDER_PEARL),
             smallToggle("oimr.settings.shared_portals", "oimr.settings.shared_portals.tooltip", OIMRConfig.isSharedPortalsEnabled(), OIMRConfig.KEY_SHARED_PORTALS)
         );
+        this.list.addSmall(
+            smallToggle("oimr.settings.underwater_muffle", "oimr.settings.underwater_muffle.tooltip", OIMRConfig.isUnderwaterMuffleEnabled(), OIMRConfig.KEY_UNDERWATER_MUFFLE),
+            smallToggle("oimr.settings.shared_cave_sounds", "oimr.settings.shared_cave_sounds.tooltip", OIMRConfig.isSharedCaveSoundsEnabled(), OIMRConfig.KEY_SHARED_CAVE_SOUNDS)
+        );
+
         boolean sharedMobSounds = OIMRConfig.isSharedMobSoundsEnabled();
         OIMRConfig.MobSoundFilter initialMobSoundFilter = OIMRConfig.getSharedMobSoundFilter();
         CycleButton<Boolean> sharedMobSoundsButton = CycleButton.onOffBuilder(sharedMobSounds)
@@ -265,7 +262,7 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
             .create(
                 0,
                 0,
-                150,
+                310,
                 20,
                 Component.translatable("oimr.settings.shared_mob_sounds"),
                 (button, value) -> {
@@ -276,10 +273,7 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
                     updateMobSoundControlsState(value, currentFilter);
                 }
             );
-        this.list.addSmall(
-            smallToggle("oimr.settings.underwater_muffle", "oimr.settings.underwater_muffle.tooltip", OIMRConfig.isUnderwaterMuffleEnabled(), OIMRConfig.KEY_UNDERWATER_MUFFLE),
-            sharedMobSoundsButton
-        );
+        this.list.addBig(sharedMobSoundsButton);
 
         this.mobSoundFilterButton = CycleButton.<OIMRConfig.MobSoundFilter>builder(
                 value -> Component.translatable(value.translationKey()),
@@ -304,19 +298,28 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
         this.mobSoundVolumeSlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.shared_mob_sound_volume.tooltip")));
         this.list.addBig(this.mobSoundVolumeSlider);
 
-        CycleButton<Boolean> sharedCaveSoundsButton = CycleButton.onOffBuilder(OIMRConfig.isSharedCaveSoundsEnabled())
-            .withTooltip(v -> Tooltip.create(Component.translatable("oimr.settings.shared_cave_sounds.tooltip")))
-            .create(
-                0,
-                0,
-                310,
-                20,
-                Component.translatable("oimr.settings.shared_cave_sounds"),
-                (button, value) -> applyBooleanSetting(OIMRConfig.KEY_SHARED_CAVE_SOUNDS, value)
-            );
-        this.list.addBig(sharedCaveSoundsButton);
-
         updateMobSoundControlsState(sharedMobSounds, initialMobSoundFilter);
+
+        // Section 6: Affinity (Experimental)
+        this.list.addHeader(Component.translatable("oimr.settings.section.affinity_experimental"));
+
+        MultiLineTextWidget experimentalNotice = new MultiLineTextWidget(
+            Component.translatable("oimr.settings.affinity.experimental_notice").withStyle(ChatFormatting.YELLOW),
+            this.font
+        ).setMaxWidth(310).setCentered(true);
+        experimentalNotice.setTooltip(Tooltip.create(Component.translatable("oimr.settings.affinity.experimental_notice.tooltip")));
+        this.list.addBig(experimentalNotice);
+
+        AffinitySlider affinitySlider = new AffinitySlider(310, 20, OIMRConfig.getAffinityPercent());
+        affinitySlider.setTooltip(Tooltip.create(Component.translatable("oimr.settings.affinity.tooltip")));
+        this.list.addBig(affinitySlider);
+
+        this.affinityDamageIndicator = new MultiLineTextWidget(
+            buildAffinityHeartIndicatorText(OIMRConfig.getAffinityPercent()),
+            this.font
+        ).setMaxWidth(310).setCentered(true);
+        this.affinityDamageIndicator.setTooltip(Tooltip.create(Component.translatable("oimr.settings.affinity.heart_indicator.tooltip")));
+        this.list.addBig(this.affinityDamageIndicator);
     }
 
     @Override
@@ -490,7 +493,7 @@ public class OIMRSettingsScreen extends OptionsSubScreen {
             Component deathBadge = Component.translatable(
                 full ? "oimr.settings.affinity.linked_tag" : "oimr.settings.affinity.unlinked_tag"
             ).withStyle(full ? ChatFormatting.RED : ChatFormatting.GREEN);
-            this.setMessage(Component.translatable("oimr.settings.affinity", this.displayPercent, deathBadge));
+            this.setMessage(Component.translatable("oimr.settings.affinity.ui", this.displayPercent, deathBadge));
             updateAffinityDamageIndicator(this.displayPercent);
         }
 

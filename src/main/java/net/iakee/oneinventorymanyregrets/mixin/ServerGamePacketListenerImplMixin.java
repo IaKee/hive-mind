@@ -1,5 +1,8 @@
 package net.iakee.oneinventorymanyregrets.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.iakee.oneinventorymanyregrets.hivemind.HiveLivingEntityAccess;
 import net.iakee.oneinventorymanyregrets.hivemind.HiveMindManager;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
@@ -17,6 +20,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class ServerGamePacketListenerImplMixin {
     @Shadow
     public ServerPlayer player;
+
+    @WrapOperation(
+        method = "handlePlayerPositionChange",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayer;isSleeping()Z"
+        )
+    )
+    private boolean oimr$allowGroundSleeperMovement(ServerPlayer instance, Operation<Boolean> original) {
+        if (((HiveLivingEntityAccess) instance).oimr$isGroundSleeping()) {
+            return false;
+        }
+        return original.call(instance);
+    }
 
     @Inject(method = "handleContainerClick", at = @At("RETURN"))
     private void oimr$afterContainerClick(ServerboundContainerClickPacket packet, CallbackInfo ci) {
