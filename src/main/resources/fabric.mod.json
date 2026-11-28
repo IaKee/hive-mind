@@ -8,8 +8,16 @@
 		"iakee"
 	],
 	"contact": {
-		"homepage": "https://iakee.online",
+		"homepage": "https://github.com/iakee/oneinventorymanyregrets",
+		"issues": "https://github.com/iakee/oneinventorymanyregrets/issues",
 		"sources": "https://github.com/iakee/oneinventorymanyregrets"
+	},
+	"custom": {
+		"modmenu": {
+			"links": {
+				"modmenu.donate": "https://ko-fi.com/iakee"
+			}
+		}
 	},
 	"license": "MIT",
 	"icon": "assets/hivemind/icon.png",

@@ -3,6 +3,8 @@ package net.iakee.hivemind.core;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.core.Holder;
@@ -22,16 +24,22 @@ import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -160,6 +168,40 @@ public final class HiveMind {
         ).apply(instance, ProgressState::new));
     }
 
+    private record ManagementState(
+        Optional<String> leaderUuid,
+        String leaderName,
+        HivePrivacyMode privacy,
+        String passwordHash,
+        Map<String, String> knownMembers,
+        boolean customSettings,
+        HiveSettings settings,
+        Optional<Boolean> managed
+    ) {
+        static final ManagementState DEFAULT = new ManagementState(
+            Optional.empty(),
+            "",
+            HivePrivacyMode.OPEN,
+            "",
+            Map.of(),
+            false,
+            HiveSettings.defaults(),
+            Optional.empty()
+        );
+        static final Codec<ManagementState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.optionalFieldOf("leader_uuid").forGetter(ManagementState::leaderUuid),
+            Codec.STRING.optionalFieldOf("leader_name", "").forGetter(ManagementState::leaderName),
+            HivePrivacyMode.CODEC.optionalFieldOf("privacy", HivePrivacyMode.OPEN).forGetter(ManagementState::privacy),
+            Codec.STRING.optionalFieldOf("password_hash", "").forGetter(ManagementState::passwordHash),
+            Codec.unboundedMap(Codec.STRING, Codec.STRING)
+                .optionalFieldOf("known_members", Map.of())
+                .forGetter(ManagementState::knownMembers),
+            Codec.BOOL.optionalFieldOf("custom_settings", false).forGetter(ManagementState::customSettings),
+            HiveSettings.CODEC.optionalFieldOf("settings", HiveSettings.defaults()).forGetter(ManagementState::settings),
+            Codec.BOOL.optionalFieldOf("managed").forGetter(ManagementState::managed)
+        ).apply(instance, ManagementState::new));
+    }
+
     public static final Codec<HiveMind> CODEC = RecordCodecBuilder.create(instance -> instance.group(
         Codec.STRING.fieldOf("id").forGetter(HiveMind::getId),
         Codec.BOOL.optionalFieldOf("initialized", false).forGetter(HiveMind::isInitialized),
@@ -173,7 +215,8 @@ public final class HiveMind {
         Codec.LONG.optionalFieldOf("last_active_epoch", 0L).forGetter(HiveMind::getLastActiveEpoch),
         Codec.LONG.optionalFieldOf("last_active_game_time", 0L).forGetter(HiveMind::getLastActiveGameTime),
         Codec.BOOL.optionalFieldOf("orphaned", false).forGetter(HiveMind::isOrphaned),
-        Codec.LONG.optionalFieldOf("orphaned_epoch", 0L).forGetter(HiveMind::getOrphanedEpoch)
+        Codec.LONG.optionalFieldOf("orphaned_epoch", 0L).forGetter(HiveMind::getOrphanedEpoch),
+        ManagementState.CODEC.optionalFieldOf("management", ManagementState.DEFAULT).forGetter(HiveMind::encodeManagementState)
     ).apply(instance, HiveMind::fromCodec));
 
     private final String id;
@@ -202,6 +245,18 @@ public final class HiveMind {
     private long lastActiveGameTime;
     private boolean orphaned;
     private long orphanedEpoch;
+    private @Nullable UUID leaderUuid;
+    private String leaderName = "";
+    private HivePrivacyMode privacyMode = HivePrivacyMode.OPEN;
+    private String passwordHash = "";
+    private final Map<UUID, String> knownMembers = new LinkedHashMap<>();
+    private boolean customSettings = false;
+    private boolean managed = false;
+    private HiveSettings settings = HiveMindConfig.toHiveSettings();
+    private HiveMindConfig.SlotSyncState lastAppliedSlotSync = HiveMindConfig.getSlotSyncState();
+    private boolean lastAppliedSyncEffects = HiveMindConfig.isSyncEffectsEnabled();
+    private boolean lastAppliedSyncAdvancements = HiveMindConfig.isSyncAdvancementsEnabled();
+    private int lastAppliedAffinityPercent = HiveMindConfig.getAffinityPercent();
 
     public enum HazardCapCategory {
         LAVA,
@@ -315,7 +370,8 @@ public final class HiveMind {
         long lastActiveEpoch,
         long lastActiveGameTime,
         boolean orphaned,
-        long orphanedEpoch
+        long orphanedEpoch,
+        ManagementState management
     ) {
         HiveMind hive = new HiveMind(id);
         hive.initialized = initialized;
@@ -323,6 +379,36 @@ public final class HiveMind {
         hive.lastActiveGameTime = Math.max(0L, lastActiveGameTime);
         hive.orphaned = orphaned;
         hive.orphanedEpoch = orphaned ? Math.max(0L, orphanedEpoch) : 0L;
+        if (management != null) {
+            management.leaderUuid().ifPresent(raw -> {
+                try {
+                    hive.leaderUuid = UUID.fromString(raw);
+                } catch (IllegalArgumentException ignored) {
+                }
+            });
+            hive.leaderName = management.leaderName() != null ? management.leaderName() : "";
+            hive.privacyMode = management.privacy() != null ? management.privacy() : HivePrivacyMode.OPEN;
+            hive.passwordHash = management.passwordHash() != null ? management.passwordHash() : "";
+            management.knownMembers().forEach((uuidStr, name) -> {
+                try {
+                    if (name != null && !name.isBlank()) {
+                        hive.knownMembers.put(UUID.fromString(uuidStr), name);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            });
+            hive.customSettings = management.customSettings();
+            // Saves written before the flag existed: hives created through the GUI always had a leader.
+            hive.managed = management.managed().orElse(hive.leaderUuid != null);
+            if (management.settings() != null) {
+                hive.settings = management.settings().sanitized();
+            }
+            HiveSettings effective = hive.effectiveSettings();
+            hive.lastAppliedSlotSync = effective.slotSyncState();
+            hive.lastAppliedSyncEffects = effective.syncEffects();
+            hive.lastAppliedSyncAdvancements = effective.syncAdvancements();
+            hive.lastAppliedAffinityPercent = effective.affinity();
+        }
 
         for (ItemStackWithSlot entry : invState.items()) {
             if (entry.isValidInContainer(MAIN_INVENTORY_SIZE)) {
@@ -503,8 +589,169 @@ public final class HiveMind {
         return list;
     }
 
+    private ManagementState encodeManagementState() {
+        Map<String, String> members = new LinkedHashMap<>(this.knownMembers.size());
+        this.knownMembers.forEach((uuid, name) -> members.put(uuid.toString(), name));
+        return new ManagementState(
+            Optional.ofNullable(this.leaderUuid).map(UUID::toString),
+            this.leaderName != null ? this.leaderName : "",
+            this.privacyMode != null ? this.privacyMode : HivePrivacyMode.OPEN,
+            this.passwordHash != null ? this.passwordHash : "",
+            members,
+            this.customSettings,
+            this.settings != null ? this.settings : HiveSettings.defaults(),
+            Optional.of(this.managed)
+        );
+    }
+
     public String getId() {
         return this.id;
+    }
+
+    public boolean isWorldDefaultHive() {
+        return HiveMindData.DEFAULT_HIVE_ID.equals(this.id);
+    }
+
+    public @Nullable UUID getLeaderUuid() {
+        return this.leaderUuid;
+    }
+
+    public String getLeaderName() {
+        return this.leaderName;
+    }
+
+    public boolean isLeader(@Nullable UUID playerId) {
+        return playerId != null && Objects.equals(this.leaderUuid, playerId);
+    }
+
+    public void setLeader(@Nullable UUID uuid, @Nullable String name) {
+        this.leaderUuid = uuid;
+        this.leaderName = name != null ? name : "";
+        if (uuid != null && name != null && !name.isBlank()) {
+            this.knownMembers.put(uuid, name);
+        }
+    }
+
+    public void clearLeader() {
+        this.leaderUuid = null;
+        this.leaderName = "";
+    }
+
+    public HivePrivacyMode getPrivacyMode() {
+        return this.privacyMode;
+    }
+
+    public void setPrivacyMode(HivePrivacyMode privacyMode) {
+        this.privacyMode = privacyMode != null ? privacyMode : HivePrivacyMode.OPEN;
+    }
+
+    public boolean hasPassword() {
+        return this.passwordHash != null && !this.passwordHash.isEmpty();
+    }
+
+    public void setPassword(@Nullable String rawPassword) {
+        if (rawPassword == null || rawPassword.isEmpty()) {
+            this.passwordHash = "";
+        } else {
+            this.passwordHash = hashPassword(this.id, rawPassword);
+        }
+    }
+
+    public boolean matchesPassword(@Nullable String candidate) {
+        if (this.passwordHash == null || this.passwordHash.isEmpty()) {
+            return true;
+        }
+        if (candidate == null) {
+            return false;
+        }
+        return this.passwordHash.equals(hashPassword(this.id, candidate));
+    }
+
+    private static String hashPassword(String hiveId, String rawPassword) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(("hivemind:" + hiveId + ":" + rawPassword).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    public Map<UUID, String> getKnownMembers() {
+        return Collections.unmodifiableMap(this.knownMembers);
+    }
+
+    public void recordKnownMember(UUID uuid, String name) {
+        if (uuid != null && name != null && !name.isBlank()) {
+            this.knownMembers.put(uuid, name);
+            if (uuid.equals(this.leaderUuid)) {
+                this.leaderName = name;
+            }
+        }
+    }
+
+    public void removeKnownMember(UUID uuid) {
+        this.knownMembers.remove(uuid);
+    }
+
+    /**
+     * Whether this hive was created through the Hive management GUI. Plain vanilla {@code /team} teams
+     * are unmanaged: only Host/OP may move players into or out of them.
+     */
+    public boolean isManaged() {
+        return this.managed;
+    }
+
+    public void setManaged(boolean managed) {
+        this.managed = managed;
+    }
+
+    public boolean isCustomSettings() {
+        return this.customSettings;
+    }
+
+    public void setCustomSettings(boolean customSettings) {
+        this.customSettings = customSettings;
+    }
+
+    public HiveSettings effectiveSettings() {
+        return this.customSettings ? this.settings : HiveMindConfig.toHiveSettings();
+    }
+
+    public void setSettings(HiveSettings settings) {
+        this.settings = settings != null ? settings.sanitized() : HiveSettings.defaults();
+    }
+
+    public HiveMindConfig.SlotSyncState getLastAppliedSlotSync() {
+        return this.lastAppliedSlotSync;
+    }
+
+    public void setLastAppliedSlotSync(HiveMindConfig.SlotSyncState state) {
+        this.lastAppliedSlotSync = state;
+    }
+
+    public boolean isLastAppliedSyncEffects() {
+        return this.lastAppliedSyncEffects;
+    }
+
+    public void setLastAppliedSyncEffects(boolean enabled) {
+        this.lastAppliedSyncEffects = enabled;
+    }
+
+    public boolean isLastAppliedSyncAdvancements() {
+        return this.lastAppliedSyncAdvancements;
+    }
+
+    public void setLastAppliedSyncAdvancements(boolean enabled) {
+        this.lastAppliedSyncAdvancements = enabled;
+    }
+
+    public int getLastAppliedAffinityPercent() {
+        return this.lastAppliedAffinityPercent;
+    }
+
+    public void setLastAppliedAffinityPercent(int percent) {
+        this.lastAppliedAffinityPercent = percent;
     }
 
     public boolean isInitialized() {
@@ -561,9 +808,10 @@ public final class HiveMind {
 
     public void initializeFrom(ServerPlayer player, PersonalInventoryState personal) {
         NonNullList<ItemStack> playerItems = ((HiveInventoryAccess) player.getInventory()).hivemind$getItems();
+        HiveSettings activeSettings = this.effectiveSettings();
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
             ItemStack copy = playerItems.get(i).copy();
-            if (HiveMindConfig.isHotbarSlotSynced(i)) {
+            if (activeSettings.isHotbarSlotSynced(i)) {
                 this.items.set(i, copy);
             } else if (i < PersonalInventoryState.HOTBAR_SIZE) {
                 personal.getHotbarItems().set(i, copy);
@@ -580,7 +828,7 @@ public final class HiveMind {
             ((HiveEquipmentAccess) ((HiveLivingEntityAccess) player).hivemind$getEquipment()).hivemind$getEquipmentItems();
         playerEquip.forEach((slot, stack) -> {
             if (slot != EquipmentSlot.MAINHAND && !stack.isEmpty()) {
-                if (HiveMindConfig.isEquipmentSlotSynced(slot)) {
+                if (activeSettings.isEquipmentSlotSynced(slot)) {
                     this.equipmentMap.put(slot, stack.copy());
                 } else {
                     personal.getEquipmentMap().put(slot, stack.copy());

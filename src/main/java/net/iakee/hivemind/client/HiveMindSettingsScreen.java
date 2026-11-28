@@ -3,7 +3,7 @@ package net.iakee.hivemind.client;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.config.HiveMindConfig;
-import net.iakee.hivemind.core.HiveMindManager;
+import net.iakee.hivemind.config.HiveSettings;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -12,29 +12,35 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.MultiLineTextWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
-import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.util.Locale;
-import java.util.function.BiFunction;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * In-game and title-screen settings UI for Hive Mind.
+ * Displays Hive Management & Ko-fi support to every player, while restricting
+ * sharing controls to the active Hive's Leader or Server Host/OP.
  */
 @Environment(EnvType.CLIENT)
 public class HiveMindSettingsScreen extends OptionsSubScreen {
     private static final Component TITLE = Component.translatable("hivemind.settings.title");
     private static final float SLIDER_MAX_WEIGHT = 5.0F;
     private static final DecimalFormat NUMBER_FORMAT = new DecimalFormat("0.##", DecimalFormatSymbols.getInstance(Locale.US));
+
+    private HiveSettings workingSettings = HiveSettings.defaults();
+    private boolean canEditSharingRules = true;
+    private boolean awaitingServerSync = false;
+    private boolean lastKnownCanEdit = true;
+    private String lastKnownHiveId = "";
 
     private MultiLineTextWidget affinityDamageIndicator;
     private CycleButton<Boolean> mainHandButton;
@@ -47,18 +53,132 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     }
 
     @Override
+    protected void init() {
+        refreshPermissionsAndWorkingSettings();
+        ClientHiveState.setChangeListener(this::onHiveStateUpdated);
+        super.init();
+    }
+
+    @Override
+    public void removed() {
+        ClientHiveState.setChangeListener(null);
+        super.removed();
+    }
+
+    private void onHiveStateUpdated() {
+        boolean nextCanEdit = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
+        String nextHiveId = ClientHiveState.getCurrentHiveId();
+        if (nextCanEdit != this.lastKnownCanEdit || !nextHiveId.equals(this.lastKnownHiveId)) {
+            if (this.minecraft != null) {
+                this.minecraft.execute(() -> {
+                    if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+                        this.rebuildWidgets();
+                    }
+                });
+            }
+        }
+    }
+
+    private void refreshPermissionsAndWorkingSettings() {
+        boolean inWorld = ClientHiveState.isInWorld(this.minecraft);
+        this.awaitingServerSync = false;
+        if (inWorld && ClientHiveState.isSynced()) {
+            this.workingSettings = ClientHiveState.getCurrentHiveSettings();
+            this.canEditSharingRules = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
+            this.lastKnownHiveId = ClientHiveState.getCurrentHiveId();
+        } else if (ClientHiveState.isMultiplayerSession(this.minecraft)) {
+            // Remote server without Hive Mind, or its state has not arrived yet: edits to the local
+            // config would never reach it, so stay read-only until a sync arrives (BL-021.08).
+            this.workingSettings = HiveMindConfig.toHiveSettings();
+            this.canEditSharingRules = false;
+            this.awaitingServerSync = true;
+            this.lastKnownHiveId = "";
+        } else {
+            this.workingSettings = HiveMindConfig.toHiveSettings();
+            this.canEditSharingRules = true;
+            this.lastKnownHiveId = "";
+        }
+        this.lastKnownCanEdit = this.canEditSharingRules;
+    }
+
+    @Override
     protected void addOptions() {
+        boolean inWorld = ClientHiveState.isInWorld(this.minecraft);
+
+        // Section 0: Hives & Support (Visible to everyone)
+        this.list.addHeader(Component.translatable("hivemind.settings.section.community"));
+
+        if (inWorld && ClientHiveState.isSynced()) {
+            Component hiveContext = Component.translatable(
+                "hivemind.settings.current_hive_banner",
+                ClientHiveState.getCurrentHiveDisplayName()
+            ).withStyle(ChatFormatting.AQUA);
+            this.list.addBig(new MultiLineTextWidget(hiveContext, this.font).setMaxWidth(310).setCentered(true));
+        }
+
+        Button manageHivesButton = Button.builder(
+                Component.translatable("hivemind.settings.manage_hives"),
+                btn -> ClientHiveActions.openPrimaryHiveScreen(this.minecraft, this)
+            )
+            .width(310)
+            .tooltip(Tooltip.create(Component.translatable(
+                !inWorld
+                    ? "hivemind.settings.manage_hives.join_first"
+                    : this.awaitingServerSync
+                        ? "hivemind.settings.server_unsynced_notice"
+                        : "hivemind.settings.manage_hives.tooltip"
+            )))
+            .build();
+        manageHivesButton.active = inWorld && !this.awaitingServerSync;
+        this.list.addBig(manageHivesButton);
+
+        Button kofiButton = Button.builder(
+                Component.translatable("hivemind.settings.kofi"),
+                ConfirmLinkScreen.confirmLink(this, ClientHiveActions.KOFI_URI)
+            )
+            .width(310)
+            .tooltip(Tooltip.create(Component.translatable("hivemind.settings.kofi.tooltip")))
+            .build();
+        this.list.addBig(kofiButton);
+
+        if (!this.canEditSharingRules) {
+            MultiLineTextWidget readOnlyNotice = new MultiLineTextWidget(
+                Component.translatable(
+                    this.awaitingServerSync ? "hivemind.settings.server_unsynced_notice" : "hivemind.settings.non_leader_notice"
+                ).withStyle(ChatFormatting.YELLOW),
+                this.font
+            ).setMaxWidth(310).setCentered(true);
+            this.list.addBig(readOnlyNotice);
+            return;
+        }
+
+        HiveSettings s = this.workingSettings;
+
         // Section 1: General & Onboarding
         this.list.addHeader(Component.translatable("hivemind.settings.section.general"));
 
-        this.list.addBig(
-            bigToggle(
-                "hivemind.settings.visitor_toasts",
-                "hivemind.settings.visitor_toasts.tooltip",
-                HiveMindConfig.isVisitorTutorialToastsEnabled(),
-                HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS
-            )
-        );
+        boolean canEditGlobalToasts = !inWorld
+            || this.minecraft.getSingleplayerServer() != null
+            || ClientHiveState.isServerAdmin();
+        if (canEditGlobalToasts) {
+            this.list.addBig(
+                CycleButton.onOffBuilder(HiveMindConfig.isVisitorTutorialToastsEnabled())
+                    .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.visitor_toasts.tooltip")))
+                    .create(
+                        0,
+                        0,
+                        310,
+                        20,
+                        Component.translatable("hivemind.settings.visitor_toasts"),
+                        (button, value) -> {
+                            boolean persisted = HiveMindConfig.setVisitorTutorialToasts(value);
+                            if (!persisted) {
+                                showSaveFailure();
+                            }
+                        }
+                    )
+            );
+        }
 
         // Section 2: Synced Inventory & Equipment
         this.list.addHeader(Component.translatable("hivemind.settings.section.slots"));
@@ -70,7 +190,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         dupWarning.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.slots_duplication_warning.tooltip")));
         this.list.addBig(dupWarning);
 
-        boolean hotbarSynced = HiveMindConfig.isSyncHotbarEnabled();
+        boolean hotbarSynced = s.syncHotbar();
         CycleButton<Boolean> hotbarButton = CycleButton.onOffBuilder(hotbarSynced)
             .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.sync_hotbar.tooltip")))
             .create(
@@ -80,38 +200,38 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 20,
                 Component.translatable("hivemind.settings.sync_hotbar"),
                 (button, value) -> {
-                    applyBooleanSetting(HiveMindConfig.KEY_SYNC_HOTBAR, value);
+                    mutateSettings(cfg -> cfg.withBooleanSetting(HiveMindConfig.KEY_SYNC_HOTBAR, value));
                     updateMainHandButtonState(value);
                 }
             );
         this.list.addBig(hotbarButton);
 
-        this.mainHandButton = CycleButton.onOffBuilder(hotbarSynced || HiveMindConfig.isSyncMainHandEnabled())
+        this.mainHandButton = CycleButton.onOffBuilder(hotbarSynced || s.syncMainHand())
             .create(
                 0,
                 0,
                 150,
                 20,
                 Component.translatable("hivemind.settings.sync_main_hand"),
-                (button, value) -> applyBooleanSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, value)
+                (button, value) -> mutateSettings(cfg -> cfg.withBooleanSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, value))
             );
         updateMainHandButtonState(hotbarSynced);
 
         CycleButton<Boolean> offHandButton = smallToggle(
             "hivemind.settings.sync_off_hand",
             "hivemind.settings.sync_off_hand.tooltip",
-            HiveMindConfig.isSyncOffHandEnabled(),
+            s.syncOffHand(),
             HiveMindConfig.KEY_SYNC_OFF_HAND
         );
         this.list.addSmall(this.mainHandButton, offHandButton);
 
         this.list.addSmall(
-            smallToggle("hivemind.settings.sync_helmet", "hivemind.settings.sync_helmet.tooltip", HiveMindConfig.isSyncHelmetEnabled(), HiveMindConfig.KEY_SYNC_HELMET),
-            smallToggle("hivemind.settings.sync_chestplate", "hivemind.settings.sync_chestplate.tooltip", HiveMindConfig.isSyncChestplateEnabled(), HiveMindConfig.KEY_SYNC_CHESTPLATE)
+            smallToggle("hivemind.settings.sync_helmet", "hivemind.settings.sync_helmet.tooltip", s.syncHelmet(), HiveMindConfig.KEY_SYNC_HELMET),
+            smallToggle("hivemind.settings.sync_chestplate", "hivemind.settings.sync_chestplate.tooltip", s.syncChestplate(), HiveMindConfig.KEY_SYNC_CHESTPLATE)
         );
         this.list.addSmall(
-            smallToggle("hivemind.settings.sync_leggings", "hivemind.settings.sync_leggings.tooltip", HiveMindConfig.isSyncLeggingsEnabled(), HiveMindConfig.KEY_SYNC_LEGGINGS),
-            smallToggle("hivemind.settings.sync_boots", "hivemind.settings.sync_boots.tooltip", HiveMindConfig.isSyncBootsEnabled(), HiveMindConfig.KEY_SYNC_BOOTS)
+            smallToggle("hivemind.settings.sync_leggings", "hivemind.settings.sync_leggings.tooltip", s.syncLeggings(), HiveMindConfig.KEY_SYNC_LEGGINGS),
+            smallToggle("hivemind.settings.sync_boots", "hivemind.settings.sync_boots.tooltip", s.syncBoots(), HiveMindConfig.KEY_SYNC_BOOTS)
         );
 
         // Section 3: Progression & Sync
@@ -121,8 +241,8 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             150,
             20,
             "hivemind.settings.hunger_weight",
-            HiveMindConfig.getHungerWeight(),
-            HiveMindConfig::setHungerWeight
+            s.hungerWeight(),
+            HiveSettings::withHungerWeight
         );
         hungerSlider.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.hunger_weight.tooltip")));
 
@@ -130,8 +250,8 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             150,
             20,
             "hivemind.settings.xp_weight",
-            HiveMindConfig.getXpWeight(),
-            HiveMindConfig::setXpWeight
+            s.xpWeight(),
+            HiveSettings::withXpWeight
         );
         xpSlider.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.xp_weight.tooltip")));
         this.list.addSmall(hungerSlider, xpSlider);
@@ -140,63 +260,58 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             bigToggle(
                 "hivemind.settings.sync_advancements",
                 "hivemind.settings.sync_advancements.tooltip",
-                HiveMindConfig.isSyncAdvancementsEnabled(),
+                s.syncAdvancements(),
                 HiveMindConfig.KEY_SYNC_ADVANCEMENTS
             )
         );
 
-        boolean isHostMenu = this.minecraft == null
-            || this.minecraft.level == null
-            || this.minecraft.getSingleplayerServer() != null;
-        if (isHostMenu) {
-            this.list.addBig(
-                bigToggle(
-                    "hivemind.settings.sync_effects",
-                    "hivemind.settings.sync_effects.tooltip",
-                    HiveMindConfig.isSyncEffectsEnabled(),
-                    HiveMindConfig.KEY_SYNC_EFFECTS
-                )
-            );
-        }
+        this.list.addBig(
+            bigToggle(
+                "hivemind.settings.sync_effects",
+                "hivemind.settings.sync_effects.tooltip",
+                s.syncEffects(),
+                HiveMindConfig.KEY_SYNC_EFFECTS
+            )
+        );
 
         // Section 4: Combat & Scaling
         this.list.addHeader(Component.translatable("hivemind.settings.section.combat"));
 
         this.list.addBig(
-            bigToggle("hivemind.settings.shared_knockback", "hivemind.settings.shared_knockback.tooltip", HiveMindConfig.isSharedKnockbackEnabled(), HiveMindConfig.KEY_SHARED_KNOCKBACK)
+            bigToggle("hivemind.settings.shared_knockback", "hivemind.settings.shared_knockback.tooltip", s.sharedKnockback(), HiveMindConfig.KEY_SHARED_KNOCKBACK)
         );
         this.list.addBig(
-            bigToggle("hivemind.settings.friendly_pets", "hivemind.settings.friendly_pets.tooltip", HiveMindConfig.isFriendlyPetsEnabled(), HiveMindConfig.KEY_FRIENDLY_PETS)
+            bigToggle("hivemind.settings.friendly_pets", "hivemind.settings.friendly_pets.tooltip", s.friendlyPets(), HiveMindConfig.KEY_FRIENDLY_PETS)
         );
         this.list.addBig(
             bigScalingModeCycle(
                 "hivemind.settings.lava_damage_mode",
                 "hivemind.settings.lava_damage_mode.tooltip",
-                HiveMindConfig.getLavaDamageMode(),
-                HiveMindConfig::setLavaDamageMode
+                s.lavaDamageMode(),
+                HiveSettings::withLavaDamageMode
             )
         );
         this.list.addBig(
             bigScalingModeCycle(
                 "hivemind.settings.dot_damage_mode",
                 "hivemind.settings.dot_damage_mode.tooltip",
-                HiveMindConfig.getDotDamageMode(),
-                HiveMindConfig::setDotDamageMode
+                s.dotDamageMode(),
+                HiveSettings::withDotDamageMode
             )
         );
         this.list.addBig(
             bigScalingModeCycle(
                 "hivemind.settings.underwater_breath_mode",
                 "hivemind.settings.underwater_breath_mode.tooltip",
-                HiveMindConfig.getUnderwaterBreathMode(),
-                HiveMindConfig::setUnderwaterBreathMode
+                s.underwaterBreathMode(),
+                HiveSettings::withUnderwaterBreathMode
             )
         );
 
         // Section 5: Death Rules
         this.list.addHeader(Component.translatable("hivemind.settings.section.death"));
 
-        boolean excludeCreative = HiveMindConfig.isExcludeCreativeFromDeathEnabled();
+        boolean excludeCreative = s.excludeCreativeFromDeath();
         CycleButton<Boolean> excludeCreativeButton = CycleButton.onOffBuilder(excludeCreative)
             .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.exclude_creative.tooltip")))
             .create(
@@ -206,7 +321,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 20,
                 Component.translatable("hivemind.settings.exclude_creative"),
                 (button, value) -> {
-                    applyBooleanSetting(HiveMindConfig.KEY_EXCLUDE_CREATIVE_FROM_DEATH, value);
+                    mutateSettings(cfg -> cfg.withBooleanSetting(HiveMindConfig.KEY_EXCLUDE_CREATIVE_FROM_DEATH, value));
                     if (this.wipeCreativeButton != null) {
                         this.wipeCreativeButton.active = value;
                     }
@@ -217,31 +332,31 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         this.wipeCreativeButton = bigToggle(
             "hivemind.settings.wipe_creative",
             "hivemind.settings.wipe_creative.tooltip",
-            HiveMindConfig.isWipeCreativeInventoryOnDeathEnabled(),
+            s.wipeCreativeInventoryOnDeath(),
             HiveMindConfig.KEY_WIPE_CREATIVE_INVENTORY_ON_DEATH
         );
         this.wipeCreativeButton.active = excludeCreative;
         this.list.addBig(this.wipeCreativeButton);
 
         this.list.addBig(
-            bigToggle("hivemind.settings.random_death_loot", "hivemind.settings.random_death_loot.tooltip", HiveMindConfig.isRandomDeathLootEnabled(), HiveMindConfig.KEY_RANDOM_DEATH_LOOT)
+            bigToggle("hivemind.settings.random_death_loot", "hivemind.settings.random_death_loot.tooltip", s.randomDeathLoot(), HiveMindConfig.KEY_RANDOM_DEATH_LOOT)
         );
         this.list.addBig(
-            bigToggle("hivemind.settings.comunism", "hivemind.settings.comunism.tooltip", HiveMindConfig.isComunismEnabled(), HiveMindConfig.KEY_COMUNISM)
+            bigToggle("hivemind.settings.comunism", "hivemind.settings.comunism.tooltip", s.comunism(), HiveMindConfig.KEY_COMUNISM)
         );
 
         // Section 6: Teleport & Audio
         this.list.addHeader(Component.translatable("hivemind.settings.section.world_audio"));
 
         this.list.addBig(
-            bigToggle("hivemind.settings.shared_ender_pearl", "hivemind.settings.shared_ender_pearl.tooltip", HiveMindConfig.isSharedEnderPearlEnabled(), HiveMindConfig.KEY_SHARED_ENDER_PEARL)
+            bigToggle("hivemind.settings.shared_ender_pearl", "hivemind.settings.shared_ender_pearl.tooltip", s.sharedEnderPearl(), HiveMindConfig.KEY_SHARED_ENDER_PEARL)
         );
         this.list.addBig(
-            bigToggle("hivemind.settings.shared_portals", "hivemind.settings.shared_portals.tooltip", HiveMindConfig.isSharedPortalsEnabled(), HiveMindConfig.KEY_SHARED_PORTALS)
+            bigToggle("hivemind.settings.shared_portals", "hivemind.settings.shared_portals.tooltip", s.sharedPortals(), HiveMindConfig.KEY_SHARED_PORTALS)
         );
 
-        boolean sharedMobSounds = HiveMindConfig.isSharedMobSoundsEnabled();
-        HiveMindConfig.MobSoundFilter initialMobSoundFilter = HiveMindConfig.getSharedMobSoundFilter();
+        boolean sharedMobSounds = s.sharedMobSounds();
+        HiveMindConfig.MobSoundFilter initialMobSoundFilter = s.sharedMobSoundFilter();
         CycleButton<Boolean> sharedMobSoundsButton = CycleButton.onOffBuilder(sharedMobSounds)
             .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.shared_mob_sounds.tooltip")))
             .create(
@@ -251,10 +366,10 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 20,
                 Component.translatable("hivemind.settings.shared_mob_sounds"),
                 (button, value) -> {
-                    applyBooleanSetting(HiveMindConfig.KEY_SHARED_MOB_SOUNDS, value);
+                    mutateSettings(cfg -> cfg.withBooleanSetting(HiveMindConfig.KEY_SHARED_MOB_SOUNDS, value));
                     HiveMindConfig.MobSoundFilter currentFilter = this.mobSoundFilterButton != null
                         ? this.mobSoundFilterButton.getValue()
-                        : HiveMindConfig.getSharedMobSoundFilter();
+                        : this.workingSettings.sharedMobSoundFilter();
                     updateMobSoundControlsState(value, currentFilter);
                 }
             );
@@ -273,23 +388,23 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 20,
                 Component.translatable("hivemind.settings.shared_mob_sound_filter"),
                 (button, value) -> {
-                    applySetting(() -> HiveMindConfig.setSharedMobSoundFilter(value));
+                    mutateSettings(cfg -> cfg.withSharedMobSoundFilter(value));
                     updateMobSoundControlsState(sharedMobSoundsButton.getValue(), value);
                 }
             );
         this.list.addBig(this.mobSoundFilterButton);
 
-        this.mobSoundVolumeSlider = new MobSoundVolumeSlider(310, 20, HiveMindConfig.getSharedMobSoundVolumePercent());
+        this.mobSoundVolumeSlider = new MobSoundVolumeSlider(310, 20, s.sharedMobSoundVolume());
         this.mobSoundVolumeSlider.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.shared_mob_sound_volume.tooltip")));
         this.list.addBig(this.mobSoundVolumeSlider);
 
         updateMobSoundControlsState(sharedMobSounds, initialMobSoundFilter);
 
         this.list.addBig(
-            bigToggle("hivemind.settings.underwater_muffle", "hivemind.settings.underwater_muffle.tooltip", HiveMindConfig.isUnderwaterMuffleEnabled(), HiveMindConfig.KEY_UNDERWATER_MUFFLE)
+            bigToggle("hivemind.settings.underwater_muffle", "hivemind.settings.underwater_muffle.tooltip", s.underwaterMuffle(), HiveMindConfig.KEY_UNDERWATER_MUFFLE)
         );
         this.list.addBig(
-            bigToggle("hivemind.settings.shared_cave_sounds", "hivemind.settings.shared_cave_sounds.tooltip", HiveMindConfig.isSharedCaveSoundsEnabled(), HiveMindConfig.KEY_SHARED_CAVE_SOUNDS)
+            bigToggle("hivemind.settings.shared_cave_sounds", "hivemind.settings.shared_cave_sounds.tooltip", s.sharedCaveSounds(), HiveMindConfig.KEY_SHARED_CAVE_SOUNDS)
         );
 
         // Section 7: Affinity (Experimental)
@@ -302,12 +417,12 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         experimentalNotice.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.affinity.experimental_notice.tooltip")));
         this.list.addBig(experimentalNotice);
 
-        AffinitySlider affinitySlider = new AffinitySlider(310, 20, HiveMindConfig.getAffinityPercent());
+        AffinitySlider affinitySlider = new AffinitySlider(310, 20, s.affinity());
         affinitySlider.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.affinity.tooltip")));
         this.list.addBig(affinitySlider);
 
         this.affinityDamageIndicator = new MultiLineTextWidget(
-            buildAffinityHeartIndicatorText(HiveMindConfig.getAffinityPercent()),
+            buildAffinityHeartIndicatorText(s.affinity()),
             this.font
         ).setMaxWidth(310).setCentered(true);
         this.affinityDamageIndicator.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.affinity.heart_indicator.tooltip")));
@@ -317,24 +432,32 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     @Override
     protected void addFooter() {
         LinearLayout footer = this.layout.addToFooter(LinearLayout.horizontal().spacing(8));
-        footer.addChild(
-            Button.builder(Component.translatable("hivemind.settings.reset"), button ->
-                applyServerOrLocal(
-                    (server, host) -> HiveMindManager.resetConfigToDefaults(server, host),
-                    HiveMindConfig::resetToDefaults,
-                    () -> {
-                        if (this.minecraft != null && this.minecraft.gui.screen() == this) {
-                            this.rebuildWidgets();
-                        }
+        if (this.canEditSharingRules) {
+            footer.addChild(
+                Button.builder(Component.translatable("hivemind.settings.reset"), button -> {
+                    if (!ClientHiveState.isInWorld(this.minecraft)
+                        || this.minecraft.getSingleplayerServer() != null
+                        || ClientHiveState.isServerAdmin()) {
+                        HiveMindConfig.setVisitorTutorialToasts(true);
                     }
-                )
-            ).width(150).build()
-        );
-        footer.addChild(
-            Button.builder(CommonComponents.GUI_DONE, button -> this.onClose())
-                .width(150)
-                .build()
-        );
+                    mutateSettings(ignored -> HiveSettings.defaults());
+                    if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+                        this.rebuildWidgets();
+                    }
+                }).width(150).build()
+            );
+            footer.addChild(
+                Button.builder(CommonComponents.GUI_DONE, button -> this.onClose())
+                    .width(150)
+                    .build()
+            );
+        } else {
+            footer.addChild(
+                Button.builder(CommonComponents.GUI_DONE, button -> this.onClose())
+                    .width(200)
+                    .build()
+            );
+        }
     }
 
     private void updateMainHandButtonState(boolean hotbarSynced) {
@@ -346,7 +469,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.mainHandButton.active = false;
             this.mainHandButton.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.sync_main_hand.coupled_tooltip")));
         } else {
-            this.mainHandButton.setValue(HiveMindConfig.isSyncMainHandEnabled());
+            this.mainHandButton.setValue(this.workingSettings.syncMainHand());
             this.mainHandButton.active = true;
             this.mainHandButton.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.sync_main_hand.tooltip")));
         }
@@ -385,7 +508,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 width,
                 20,
                 Component.translatable(labelKey),
-                (button, value) -> applyBooleanSetting(configKey, value)
+                (button, value) -> mutateSettings(cfg -> cfg.withBooleanSetting(configKey, value))
             );
     }
 
@@ -393,7 +516,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         String labelKey,
         String tooltipKey,
         HiveMindConfig.MultiMemberScalingMode initialValue,
-        Function<HiveMindConfig.MultiMemberScalingMode, Boolean> setter
+        ScalingMutator mutator
     ) {
         return CycleButton.<HiveMindConfig.MultiMemberScalingMode>builder(
                 value -> Component.translatable(value.translationKey()),
@@ -407,56 +530,25 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 310,
                 20,
                 Component.translatable(labelKey),
-                (button, value) -> applySetting(() -> setter.apply(value))
+                (button, value) -> mutateSettings(cfg -> mutator.apply(cfg, value))
             );
     }
 
-    private void applyBooleanSetting(String key, boolean enabled) {
-        applyServerOrLocal(
-            (server, host) -> HiveMindManager.applyBooleanSetting(server, host, key, enabled),
-            () -> HiveMindConfig.setBooleanSettingWithTransition(key, enabled, null),
-            null
-        );
-    }
+    private void mutateSettings(UnaryOperator<HiveSettings> operator) {
+        HiveSettings next = operator.apply(this.workingSettings).sanitized();
+        this.workingSettings = next;
 
-    private void applySetting(BooleanSupplier action) {
-        applyServerOrLocal((server, host) -> {
-            boolean persisted = action.getAsBoolean();
-            HiveMindManager.onConfigChanged(server);
-            return persisted;
-        }, action, null);
-    }
+        if (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced()) {
+            ClientHiveActions.updateHiveSettings(ClientHiveState.getCurrentHiveId(), next);
+            return;
+        }
+        if (ClientHiveState.isMultiplayerSession(this.minecraft)) {
+            return;
+        }
 
-    private void applyServerOrLocal(
-        BiFunction<net.minecraft.server.MinecraftServer, @org.jspecify.annotations.Nullable ServerPlayer, Boolean> serverAction,
-        BooleanSupplier localAction,
-        @org.jspecify.annotations.Nullable Runnable afterOnClient
-    ) {
-        IntegratedServer server = this.minecraft != null ? this.minecraft.getSingleplayerServer() : null;
-        if (server != null) {
-            java.util.UUID hostUuid = this.minecraft.player != null ? this.minecraft.player.getUUID() : null;
-            server.execute(() -> {
-                ServerPlayer host = hostUuid != null ? server.getPlayerList().getPlayer(hostUuid) : null;
-                boolean persisted = serverAction.apply(server, host);
-                if (this.minecraft != null) {
-                    this.minecraft.execute(() -> {
-                        if (!persisted) {
-                            showSaveFailure();
-                        }
-                        if (afterOnClient != null) {
-                            afterOnClient.run();
-                        }
-                    });
-                }
-            });
-        } else {
-            boolean persisted = localAction.getAsBoolean();
-            if (!persisted) {
-                showSaveFailure();
-            }
-            if (afterOnClient != null) {
-                afterOnClient.run();
-            }
+        boolean persisted = HiveMindConfig.applyHiveSettings(next);
+        if (!persisted) {
+            showSaveFailure();
         }
     }
 
@@ -470,6 +562,21 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 Component.translatable("hivemind.command.settings_save_failed", reason).withStyle(ChatFormatting.RED)
             );
         }
+    }
+
+    @FunctionalInterface
+    private interface BoolMutator {
+        HiveSettings apply(HiveSettings current, boolean value);
+    }
+
+    @FunctionalInterface
+    private interface WeightMutator {
+        HiveSettings apply(HiveSettings current, float weight);
+    }
+
+    @FunctionalInterface
+    private interface ScalingMutator {
+        HiveSettings apply(HiveSettings current, HiveMindConfig.MultiMemberScalingMode mode);
     }
 
     private final class AffinitySlider extends AbstractSliderButton {
@@ -513,7 +620,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             int percent = snappedPercent();
             this.displayPercent = percent;
             updateAffinityDamageIndicator(percent);
-            applySetting(() -> HiveMindConfig.setAffinityPercent(percent));
+            mutateSettings(cfg -> cfg.withAffinity(percent));
         }
     }
 
@@ -535,7 +642,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
 
     private final class WeightSlider extends AbstractSliderButton {
         private final String labelKey;
-        private final Function<Float, Boolean> setter;
+        private final WeightMutator mutator;
         private float displayWeight;
 
         private WeightSlider(
@@ -543,7 +650,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             int height,
             String labelKey,
             float initialWeight,
-            Function<Float, Boolean> setter
+            WeightMutator mutator
         ) {
             super(
                 0,
@@ -554,7 +661,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 Mth.clamp(initialWeight / SLIDER_MAX_WEIGHT, 0.0D, 1.0D)
             );
             this.labelKey = labelKey;
-            this.setter = setter;
+            this.mutator = mutator;
             this.displayWeight = initialWeight;
             this.updateMessage();
         }
@@ -572,7 +679,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         protected void applyValue() {
             float weight = snappedWeight();
             this.displayWeight = weight;
-            applySetting(() -> this.setter.apply(weight));
+            mutateSettings(cfg -> this.mutator.apply(cfg, weight));
         }
     }
 
@@ -622,7 +729,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         protected void applyValue() {
             int percent = snappedPercent();
             this.displayPercent = percent;
-            applySetting(() -> HiveMindConfig.setSharedMobSoundVolumePercent(percent));
+            mutateSettings(cfg -> cfg.withSharedMobSoundVolume(percent));
         }
     }
 }

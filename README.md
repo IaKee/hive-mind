@@ -8,15 +8,17 @@ Este repositório ainda não representa uma versão publicada ou suportada em um
 
 ## Recursos implementados
 
-- agrupamento automático por equipes vanilla do placar, com um grupo padrão para jogadores sem equipe;
-- inventário, equipamentos, Ender Chest, fome, experiência, receitas, avanços, semente de encantamento e ponto de renascimento compartilhados;
+- agrupamento automático por equipes vanilla do placar, com um grupo padrão (`world` / `default`) para jogadores sem equipe personalizada;
+- gerenciamento visual de Hives inspirado no Simple Voice Chat (tecla `H` ou botão nas configurações): criação/listagem com modos `Aberta`, `Com Senha` e `Só Convite`, convites, expulsão, dissolução e transferência de liderança (mantendo o líder mesmo offline);
+- autoridade por Hive: apenas o Líder da Hive ativa ou o Host/OP do servidor vê e edita as regras de compartilhamento; jogadores comuns em uma Hive de terceiros ou no grupo `world` têm acesso apenas ao gerenciador de Hives e apoio;
+- inventário, equipamentos, Ender Chest, fome, experiência, receitas, avanços, semente de encantamento e ponto de renascimento compartilhados por Hive;
 - saúde, absorção, efeitos, dano ambiental e morte coletiva em afinidade total;
 - escalonamento configurável de afinidade, fome e experiência;
 - opções para sincronizar ou separar hotbar, mãos e cada slot de armadura;
 - compartilhamento configurável de knockback, pérolas do End, portais, abafamento subaquático e sons de criaturas;
 - animais domesticados amigáveis entre integrantes do mesmo grupo;
 - mensagens de morte próprias e fallback localizado enviado pelo servidor;
-- painel no TAB com indicadores de vínculo e tela de opções organizada por seções para o host de mundos integrados;
+- painel no TAB com indicadores de vínculo e botão de apoio voluntário via [Ko-fi](https://ko-fi.com/iakee) na tela de opções e nos menus de Hive;
 - resumo de entrada no chat com truncamento de lista longa (com tooltip da lista completa) e cartões tutoriais de boas-vindas (`visitorTutorialToasts`) para novos visitantes;
 - comandos de status, listagem e administração das configurações.
 
@@ -81,9 +83,15 @@ Comandos disponíveis (restritos ao host de Singleplayer/LAN, operadores de serv
 
 Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `cleanup dry-run` lista hive groups de equipes removidas/órfãs, hive groups de equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
 
-## Configuração
+## Configuração e Gerenciamento de Hives
 
-O arquivo é criado em `config/hivemind.properties`. No cliente, a tela fica nas opções do jogo; durante uma partida ela só fica ativa para um servidor integrado. Em servidor dedicado, use o arquivo e o console/RCON.
+O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/servidor, pressione **`H`** (configurável em Controles) ou abra **Opções → Hive Mind** para acessar o gerenciamento de Hives:
+
+- **`world` (`default`):** hive compartilhado padrão onde todos os jogadores entram automaticamente quando nenhum hive personalizado foi criado ou ingressado.
+- **Hives personalizados:** qualquer jogador pode criar um hive (`Aberta`, `Com Senha` ou `Só Convite`), aceitar convites, sair para voltar ao `world`, e o **Líder** (inclusive quando offline, com liderança persistente) pode convidar jogadores, transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive.
+- **Autoridade de regras de compartilhamento:** cada Hive possui sua própria configuração (`HiveSettings`). Jogadores que **não** são Líder da Hive nem Host/OP não veem nem alteram as regras de compartilhamento (veem apenas o gerenciador de Hives e apoio Ko-fi). Em servidor dedicado, operadores também podem ajustar o `world` via `/hivemind settings` ou console/RCON.
+
+<https://ko-fi.com/iakee> — link de apoio voluntário disponível também nos menus in-game e metadados (`Mod Menu`).
 
 | Chave | Padrão | Função resumida |
 | --- | ---: | --- |

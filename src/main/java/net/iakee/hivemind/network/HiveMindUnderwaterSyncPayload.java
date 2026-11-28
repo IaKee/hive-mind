@@ -26,8 +26,12 @@ public record HiveMindUnderwaterSyncPayload(boolean enabled, boolean hiveUnderwa
         output.writeBoolean(this.hiveUnderwater);
     }
 
+    public static HiveMindUnderwaterSyncPayload fromState(boolean enabled, boolean hiveUnderwater) {
+        return new HiveMindUnderwaterSyncPayload(enabled, hiveUnderwater);
+    }
+
     public static HiveMindUnderwaterSyncPayload fromState(boolean hiveUnderwater) {
-        return new HiveMindUnderwaterSyncPayload(HiveMindConfig.isUnderwaterMuffleEnabled(), hiveUnderwater);
+        return fromState(HiveMindConfig.isUnderwaterMuffleEnabled(), hiveUnderwater);
     }
 
     @Override

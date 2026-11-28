@@ -1,0 +1,315 @@
+package net.iakee.hivemind;
+
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
+import net.iakee.hivemind.core.HiveLivingEntityAccess;
+import net.iakee.hivemind.core.HiveMindCoordinator;
+import net.iakee.hivemind.core.HiveMind;
+import net.iakee.hivemind.core.HiveMindData;
+import net.iakee.hivemind.core.HiveMindManager;
+import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
+import net.iakee.hivemind.network.HiveMindHiveActionPayload;
+import net.iakee.hivemind.network.HiveMindNetworking;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.ServerScoreboard;
+import net.minecraft.world.scores.PlayerTeam;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static net.iakee.hivemind.HiveMindTestSupport.cleanupPlayers;
+import static net.iakee.hivemind.HiveMindTestSupport.spawnTestPlayer;
+import static net.iakee.hivemind.HiveMindTestSupport.spawnTestPlayerWithChannel;
+import static net.iakee.hivemind.HiveMindTestSupport.spawnTestPlayerWithUuid;
+
+/**
+ * Server GameTests for per-Hive management, password/invite access, offline-persistent leadership,
+ * non-leader authority enforcement, per-Hive sharing isolation, and late-join groundSleep sync.
+ */
+public final class HiveManagementGameTests {
+    @GameTest
+    public void createJoinPasswordInviteKickAndOfflineLeaderPersistenceWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer leader = spawnTestPlayer(server, level, "HiveLeader");
+        ServerPlayer guest = spawnTestPlayer(server, level, "HiveGuest");
+        ServerPlayer outsider = spawnTestPlayer(server, level, "HiveOutsider");
+
+        try {
+            // Everyone starts in default "world" hive when no custom hive exists.
+            helper.assertTrue(
+                HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(leader))
+                    && HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(guest)),
+                "Players without a team must default to shared world hive"
+            );
+
+            // Create password-protected hive "Alpha".
+            HiveMindManager.handleCreateHive(leader, "Alpha", HivePrivacyMode.PASSWORD, "secret123");
+            String alphaId = HiveMindData.TEAM_HIVE_PREFIX + "Alpha";
+            helper.assertTrue(alphaId.equals(HiveMindManager.getHiveId(leader)), "Creator must switch into Alpha");
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(guest)),
+                "Other players must remain in world hive");
+
+            HiveMind alpha = HiveMindData.get(server).getIfPresent(alphaId);
+            helper.assertTrue(alpha != null && alpha.isLeader(leader.getUUID()), "Creator must be Alpha leader");
+
+            // Wrong password is rejected cleanly.
+            HiveMindManager.handleJoinHive(guest, alphaId, "wrong");
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(guest)),
+                "Wrong password must keep player in world hive");
+
+            // Correct password joins Alpha.
+            HiveMindManager.handleJoinHive(guest, alphaId, "secret123");
+            helper.assertTrue(alphaId.equals(HiveMindManager.getHiveId(guest)),
+                "Correct password must allow joining Alpha");
+
+            // Switch Alpha to INVITE_ONLY and verify non-leader cannot update metadata or settings.
+            HiveMindManager.handleUpdateHiveMeta(guest, alphaId, HivePrivacyMode.OPEN, false, "");
+            helper.assertTrue(alpha.getPrivacyMode() == HivePrivacyMode.PASSWORD,
+                "Non-leader must not be allowed to change hive privacy mode");
+
+            HiveMindManager.handleUpdateHiveMeta(leader, alphaId, HivePrivacyMode.INVITE_ONLY, false, "");
+            helper.assertTrue(alpha.getPrivacyMode() == HivePrivacyMode.INVITE_ONLY,
+                "Leader must be able to switch hive to INVITE_ONLY");
+
+            HiveMindManager.handleJoinHive(outsider, alphaId, "secret123");
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(outsider)),
+                "Outsider without invite cannot join INVITE_ONLY hive");
+
+            // Invite outsider and accept.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, outsider.getUUID(), "")
+            );
+            HiveMindManager.handleHiveAction(
+                outsider,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.ACCEPT_INVITE, null, alphaId)
+            );
+            helper.assertTrue(alphaId.equals(HiveMindManager.getHiveId(outsider)),
+                "Accepted invitation must allow outsider to join INVITE_ONLY hive");
+
+            // Offline leader retains leadership after disconnect/reconnect.
+            UUID leaderUuid = leader.getUUID();
+            server.getPlayerList().remove(leader);
+            leader = null;
+            helper.assertTrue(leaderUuid.equals(alpha.getLeaderUuid()),
+                "Disconnecting must preserve offline leader UUID on the hive");
+            ServerPlayer rejoinedLeader = spawnTestPlayerWithUuid(server, level, leaderUuid, "HiveLeader");
+            leader = rejoinedLeader;
+            helper.assertTrue(alpha.isLeader(rejoinedLeader.getUUID()) && alphaId.equals(HiveMindManager.getHiveId(rejoinedLeader)),
+                "Reconnecting offline leader must remain Alpha leader");
+
+            // Leader kicks outsider back to world hive.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.KICK_MEMBER, outsider.getUUID(), "")
+            );
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(outsider)),
+                "Kicked member must return to world hive");
+
+            // Leader leaves voluntarily -> transfers leadership to remaining member (guest).
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.LEAVE, null, "")
+            );
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(leader)),
+                "Leaving custom hive returns player to world");
+            helper.assertTrue(alpha.isLeader(guest.getUUID()),
+                "Voluntary departure of leader must transfer leadership to remaining member");
+
+            // Last member leaves -> cleans up custom hive and team.
+            HiveMindManager.handleHiveAction(
+                guest,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.LEAVE, null, "")
+            );
+            helper.assertTrue(server.getScoreboard().getPlayerTeam("Alpha") == null,
+                "Empty custom hive team should be removed when last member leaves");
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, leader, guest, outsider);
+            HiveMindData.get(server).removeHive(HiveMindData.TEAM_HIVE_PREFIX + "Alpha");
+            var alphaTeam = server.getScoreboard().getPlayerTeam("Alpha");
+            if (alphaTeam != null) {
+                server.getScoreboard().removePlayerTeam(alphaTeam);
+            }
+        }
+    }
+
+    @GameTest
+    public void perHiveSettingsIsolateAffinityBetweenCustomAndWorldHives(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        int prevAffinity = HiveMindConfig.getAffinityPercent();
+        ServerPlayer worldA = spawnTestPlayer(server, level, "WorldIsoA");
+        ServerPlayer worldB = spawnTestPlayer(server, level, "WorldIsoB");
+        ServerPlayer customLeader = spawnTestPlayer(server, level, "CustomIsoA");
+        ServerPlayer customMember = spawnTestPlayer(server, level, "CustomIsoB");
+
+        try {
+            HiveMindConfig.setAffinityPercent(100);
+            HiveMindManager.onConfigChanged(server);
+
+            HiveMindManager.handleCreateHive(customLeader, "IsoTeam", HivePrivacyMode.OPEN, "");
+            String customHiveId = HiveMindData.TEAM_HIVE_PREFIX + "IsoTeam";
+            HiveMindManager.handleJoinHive(customMember, customHiveId, "");
+
+            // Non-leader cannot update IsoTeam settings.
+            HiveMindManager.handleUpdateSettings(customMember, customHiveId, HiveSettings.defaults().withAffinity(25));
+            helper.assertTrue(
+                HiveMindManager.effectiveSettingsForPlayer(customMember).affinity() == 100,
+                "Non-leader must be blocked from altering IsoTeam settings"
+            );
+
+            // Leader sets IsoTeam affinity to 50% (partial bond); world hive stays at 100%!
+            HiveMindManager.handleUpdateSettings(customLeader, customHiveId, HiveSettings.defaults().withAffinity(50));
+            helper.assertTrue(
+                HiveMindManager.effectiveSettingsForPlayer(customLeader).affinity() == 50
+                    && HiveMindManager.effectiveSettingsForPlayer(worldA).affinity() == 100,
+                "IsoTeam affinity 50% must not affect default world hive (100%)"
+            );
+
+            // Damage 4.0 to CustomIsoA at 50% affinity shares ~2.0 HP instead of full death-linked equality.
+            float customBStart = customMember.getHealth();
+            customLeader.hurtServer(level, level.damageSources().generic(), 4.0F);
+            helper.assertTrue(
+                Math.abs((customBStart - customMember.getHealth()) - 2.0F) < 0.05F,
+                "Custom hive at 50% affinity must share 50% of damage"
+            );
+
+            // Damage 4.0 to WorldIsoA at 100% affinity keeps 100% damage sharing for worldB.
+            float worldBStart = worldB.getHealth();
+            worldA.hurtServer(level, level.damageSources().generic(), 4.0F);
+            helper.assertTrue(
+                Math.abs((worldBStart - worldB.getHealth()) - 4.0F) < 0.05F,
+                "World hive at 100% affinity must keep 100% damage sharing"
+            );
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, worldA, worldB, customLeader, customMember);
+            HiveMindData.get(server).removeHive(HiveMindData.TEAM_HIVE_PREFIX + "IsoTeam");
+            var team = server.getScoreboard().getPlayerTeam("IsoTeam");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindConfig.setAffinityPercent(prevAffinity);
+            HiveMindManager.onConfigChanged(server);
+        }
+    }
+
+    @GameTest
+    public void lateJoinPlayerReceivesActiveGroundSleepPayload(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer sleeper = spawnTestPlayer(server, level, "GroundSleeper");
+        ServerPlayer lateJoiner = null;
+        List<HiveMindGroundSleepPayload> payloads = new ArrayList<>();
+
+        try {
+            HiveMindNetworking.setTestFeedObserver((recipient, payload) -> {
+                if (payload instanceof HiveMindGroundSleepPayload sleepPayload
+                    && "LateSleepViewer".equals(recipient.getGameProfile().name())) {
+                    payloads.add(sleepPayload);
+                }
+            });
+            ((HiveLivingEntityAccess) sleeper).hivemind$setGroundSleeping(true, Direction.EAST);
+            var joinHandle = spawnTestPlayerWithChannel(server, level, "LateSleepViewer");
+            lateJoiner = joinHandle.player();
+
+            boolean sawSleeper = payloads.stream().anyMatch(p ->
+                p.entityId() == sleeper.getId()
+                    && p.groundSleeping()
+                    && p.orientation() == Direction.EAST
+            );
+            helper.assertTrue(sawSleeper, "Late-joining player must receive active groundSleep payload for existing sleeper");
+            helper.succeed();
+        } finally {
+            HiveMindNetworking.setTestFeedObserver(null);
+            ((HiveLivingEntityAccess) sleeper).hivemind$setGroundSleeping(false, null);
+            cleanupPlayers(server, sleeper, lateJoiner);
+        }
+    }
+
+    /**
+     * BL-021.03 / .06 / .01: admin-assigned /team teams are locked for non-admins, kicking a member that is not
+     * on the team no longer throws, and the state sync flags when leaving would delete the hive.
+     */
+    @GameTest
+    public void unmanagedTeamsStaleKickAndLastMemberFlagAreGuarded(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerScoreboard scoreboard = server.getScoreboard();
+        ServerPlayer red = spawnTestPlayer(server, level, "AdmRedPlayer");
+        ServerPlayer wanderer = spawnTestPlayer(server, level, "AdmWanderer");
+        ServerPlayer leader = spawnTestPlayer(server, level, "GammaLead");
+        String redId = HiveMindData.TEAM_HIVE_PREFIX + "AdmRedTeam";
+        String gammaId = HiveMindData.TEAM_HIVE_PREFIX + "GammaHive";
+
+        try {
+            PlayerTeam redTeam = scoreboard.addPlayerTeam("AdmRedTeam");
+            scoreboard.addPlayerToTeam(red.getScoreboardName(), redTeam);
+            helper.assertTrue(redId.equals(HiveMindManager.getHiveId(red)), "Admin must be able to assign a vanilla team");
+
+            HiveMindManager.handleJoinHive(wanderer, redId, "");
+            helper.assertTrue(HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(wanderer)),
+                "Non-admin must not join an unmanaged /team team through the GUI");
+
+            HiveMindManager.handleHiveAction(red, new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.LEAVE, null, ""));
+            helper.assertTrue(redId.equals(HiveMindManager.getHiveId(red)),
+                "Non-admin must not leave an admin-assigned team through the GUI");
+            HiveMindManager.handleCreateHive(red, "AdmEscape", HivePrivacyMode.OPEN, "");
+            helper.assertTrue(redId.equals(HiveMindManager.getHiveId(red)) && scoreboard.getPlayerTeam("AdmEscape") == null,
+                "Non-admin must not escape an admin-assigned team by creating a hive");
+
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+            boolean redListed = coordinator.hiveManagement().buildStateSyncPayload(wanderer).hives().stream()
+                .anyMatch(h -> h.hiveId().equals(redId));
+            helper.assertFalse(redListed, "Unmanaged teams must be hidden from non-admin hive lists");
+            helper.assertFalse(coordinator.hiveManagement().buildStateSyncPayload(red).currentHiveManaged(),
+                "State sync must report the current team as unmanaged");
+
+            HiveMindManager.handleCreateHive(leader, "GammaHive", HivePrivacyMode.OPEN, "");
+            HiveMind gamma = HiveMindData.get(server).getIfPresent(gammaId);
+            helper.assertTrue(gamma != null && gamma.isManaged(), "GUI-created hive must be managed");
+            helper.assertTrue(coordinator.hiveManagement().buildStateSyncPayload(leader).departureDeletesHive(),
+                "Sole member must be warned that leaving deletes the hive");
+
+            HiveMindManager.handleJoinHive(wanderer, gammaId, "");
+            helper.assertTrue(gammaId.equals(HiveMindManager.getHiveId(wanderer)), "Open managed hive must be joinable");
+            helper.assertFalse(coordinator.hiveManagement().buildStateSyncPayload(leader).departureDeletesHive(),
+                "Leaving must not be flagged as destructive while other members remain");
+
+            // Ghost: known member whose scoreboard entry is not on the team (stale name / left via /team leave).
+            UUID ghostUuid = UUID.randomUUID();
+            gamma.recordKnownMember(ghostUuid, "GammaGhost");
+            HiveMindManager.handleHiveAction(leader, new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.KICK_MEMBER, ghostUuid, ""));
+            helper.assertFalse(gamma.getKnownMembers().containsKey(ghostUuid),
+                "Kicking a known member that is not on the team must remove it without throwing");
+
+            // Online player from another team (e.g. UUID sent by a modified client) must be rejected, not thrown on.
+            HiveMindManager.handleHiveAction(leader, new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.KICK_MEMBER, red.getUUID(), ""));
+            helper.assertTrue(redId.equals(HiveMindManager.getHiveId(red)),
+                "Kicking a player of another team must not move them");
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, red, wanderer, leader);
+            for (String teamName : List.of("AdmRedTeam", "AdmEscape", "GammaHive")) {
+                PlayerTeam team = scoreboard.getPlayerTeam(teamName);
+                if (team != null) {
+                    scoreboard.removePlayerTeam(team);
+                }
+                HiveMindData.get(server).removeHive(HiveMindData.TEAM_HIVE_PREFIX + teamName);
+            }
+        }
+    }
+}

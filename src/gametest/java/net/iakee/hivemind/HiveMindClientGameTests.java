@@ -187,6 +187,10 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                 );
                 findWidgetByPrefix(optionWidgets, "hivemind.settings.affinity.experimental_notice");
 
+                // 3e. Verify Manage Hives and Ko-fi Support buttons are present on Settings screen
+                findWidgetByPrefix(optionWidgets, "hivemind.settings.manage_hives");
+                findWidgetByPrefix(optionWidgets, "hivemind.settings.kofi");
+
                 // 4. Scroll the options list to the bottom and confirm footer Reset/Done stay inside 640x360
                 OptionsList list = findOptionsList(settingsScreen);
                 list.setScrollAmount(Double.MAX_VALUE);

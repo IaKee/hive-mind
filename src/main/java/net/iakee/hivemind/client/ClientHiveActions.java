@@ -1,0 +1,157 @@
+package net.iakee.hivemind.client;
+
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
+import net.iakee.hivemind.network.HiveMindCreateHivePayload;
+import net.iakee.hivemind.network.HiveMindHiveActionPayload;
+import net.iakee.hivemind.network.HiveMindJoinHivePayload;
+import net.iakee.hivemind.network.HiveMindUpdateHiveMetaPayload;
+import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
+
+import java.net.URI;
+import java.util.UUID;
+
+/**
+ * Client-side dispatch helpers for Hive Management UI actions and Ko-fi support link.
+ */
+@Environment(EnvType.CLIENT)
+public final class ClientHiveActions {
+    public static final URI KOFI_URI = URI.create("https://ko-fi.com/iakee");
+
+    private ClientHiveActions() {
+    }
+
+    public static Screen createPrimaryHiveScreen(@Nullable Screen parent) {
+        if (ClientHiveState.isWorldDefault()) {
+            return new net.iakee.hivemind.client.gui.HiveMindGroupListScreen(parent);
+        }
+        return new net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen(parent);
+    }
+
+    public static void openPrimaryHiveScreen(Minecraft minecraft, @Nullable Screen parent) {
+        if (minecraft == null) {
+            return;
+        }
+        minecraft.gui.setScreen(createPrimaryHiveScreen(parent));
+    }
+
+    public static net.minecraft.client.gui.components.Button createKofiButton(Screen screen, int x, int y, int width, int height) {
+        return net.minecraft.client.gui.components.Button.builder(
+                net.minecraft.network.chat.Component.translatable("hivemind.settings.kofi"),
+                ConfirmLinkScreen.confirmLink(screen, KOFI_URI)
+            )
+            .bounds(x, y, width, height)
+            .tooltip(net.minecraft.client.gui.components.Tooltip.create(
+                net.minecraft.network.chat.Component.translatable("hivemind.settings.kofi.tooltip")
+            ))
+            .build();
+    }
+
+    /**
+     * Runs a departure action (leave, create, join or accept another Hive). When the local player is the last
+     * member of the current Hive, that departure deletes the Hive's shared state, so a confirmation is shown first.
+     * {@code returnTo} is reopened before the action runs, so the action may navigate further.
+     */
+    public static void runDeparture(@Nullable Minecraft minecraft, @Nullable Screen returnTo, Runnable action) {
+        if (minecraft == null || !ClientHiveState.isDepartureDeletingHive()) {
+            action.run();
+            return;
+        }
+        minecraft.gui.setScreen(new ConfirmScreen(
+            confirmed -> {
+                minecraft.gui.setScreen(returnTo);
+                if (confirmed) {
+                    action.run();
+                }
+            },
+            Component.translatable("hivemind.gui.confirm.last_member.title", ClientHiveState.getCurrentHiveDisplayName()),
+            Component.translatable("hivemind.gui.confirm.last_member.message")
+        ));
+    }
+
+    /**
+     * Asks for confirmation before disbanding, since it deletes the Hive's shared state for every member.
+     */
+    public static void confirmDisband(@Nullable Minecraft minecraft, @Nullable Screen returnTo, String hiveId, String displayName) {
+        if (minecraft == null) {
+            return;
+        }
+        minecraft.gui.setScreen(new ConfirmScreen(
+            confirmed -> {
+                minecraft.gui.setScreen(returnTo);
+                if (confirmed) {
+                    disbandHive(hiveId);
+                }
+            },
+            Component.translatable("hivemind.gui.confirm.disband.title", displayName),
+            Component.translatable("hivemind.gui.confirm.disband.message")
+        ));
+    }
+
+    public static void createHive(String name, HivePrivacyMode privacyMode, String password) {
+        if (ClientPlayNetworking.canSend(HiveMindCreateHivePayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindCreateHivePayload(name, privacyMode, password));
+        }
+    }
+
+    public static void joinHive(String hiveId, String password) {
+        if (ClientPlayNetworking.canSend(HiveMindJoinHivePayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindJoinHivePayload(hiveId, password));
+        }
+    }
+
+    public static void leaveHive() {
+        sendAction(HiveMindHiveActionPayload.Action.LEAVE, null, "");
+    }
+
+    public static void acceptInvite(String hiveId) {
+        sendAction(HiveMindHiveActionPayload.Action.ACCEPT_INVITE, null, hiveId);
+    }
+
+    public static void declineInvite(String hiveId) {
+        sendAction(HiveMindHiveActionPayload.Action.DECLINE_INVITE, null, hiveId);
+    }
+
+    public static void invitePlayer(UUID playerUuid) {
+        sendAction(HiveMindHiveActionPayload.Action.INVITE_PLAYER, playerUuid, "");
+    }
+
+    public static void kickMember(UUID memberUuid) {
+        sendAction(HiveMindHiveActionPayload.Action.KICK_MEMBER, memberUuid, "");
+    }
+
+    public static void promoteLeader(UUID memberUuid) {
+        sendAction(HiveMindHiveActionPayload.Action.PROMOTE_LEADER, memberUuid, "");
+    }
+
+    public static void disbandHive(String hiveId) {
+        sendAction(HiveMindHiveActionPayload.Action.DISBAND, null, hiveId);
+    }
+
+    public static void updateHiveMeta(String hiveId, HivePrivacyMode mode, boolean changePassword, String newPassword) {
+        if (ClientPlayNetworking.canSend(HiveMindUpdateHiveMetaPayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindUpdateHiveMetaPayload(hiveId, mode, changePassword, newPassword));
+        }
+    }
+
+    public static void updateHiveSettings(String targetHiveId, HiveSettings settings) {
+        if (ClientPlayNetworking.canSend(HiveMindUpdateSettingsPayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindUpdateSettingsPayload(targetHiveId, settings));
+        }
+    }
+
+    private static void sendAction(HiveMindHiveActionPayload.Action action, @Nullable UUID targetUuid, String targetHiveId) {
+        if (ClientPlayNetworking.canSend(HiveMindHiveActionPayload.TYPE)) {
+            ClientPlayNetworking.send(new HiveMindHiveActionPayload(action, targetUuid, targetHiveId));
+        }
+    }
+}

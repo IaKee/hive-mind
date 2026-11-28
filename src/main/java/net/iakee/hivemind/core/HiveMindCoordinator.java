@@ -90,6 +90,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final ThreadLocal<List<Mob>> activeMobSoundSources = ThreadLocal.withInitial(ArrayList::new);
     private final ThreadLocal<List<Boolean>> itemBreakHandledStack = ThreadLocal.withInitial(ArrayList::new);
     private final Map<UUID, Long> lastCaveSoundGameTimes = new HashMap<>();
+    private final Map<UUID, Set<String>> pendingInvites = new HashMap<>();
 
     private final TeamLifecycleService teamLifecycleService;
     private final InventoryAndAmmoService inventoryAndAmmoService;
@@ -99,6 +100,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final ProgressionAndSocialService progressionAndSocialService;
     private final DeathCascadeService deathCascadeService;
     private final TeleportAndAudioService teleportAndAudioService;
+    private final net.iakee.hivemind.core.service.HiveManagementService hiveManagementService;
 
     private HiveMindCoordinator(MinecraftServer server) {
         this.server = server;
@@ -110,6 +112,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.progressionAndSocialService = new ProgressionAndSocialService(this);
         this.deathCascadeService = new DeathCascadeService(this);
         this.teleportAndAudioService = new TeleportAndAudioService(this);
+        this.hiveManagementService = new net.iakee.hivemind.core.service.HiveManagementService(this);
     }
 
     public static HiveMindCoordinator getOrCreate(MinecraftServer server) {
@@ -179,6 +182,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.activeMobSoundSources.remove();
         this.itemBreakHandledStack.remove();
         this.lastCaveSoundGameTimes.clear();
+        this.pendingInvites.clear();
     }
 
     @Override
@@ -378,6 +382,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public List<Mob> activeMobSoundSources() { return this.activeMobSoundSources.get(); }
     @Override public List<Boolean> itemBreakHandledStack() { return this.itemBreakHandledStack.get(); }
     @Override public Map<UUID, Long> lastCaveSoundGameTimes() { return this.lastCaveSoundGameTimes; }
+    @Override public Map<UUID, Set<String>> pendingInvites() { return this.pendingInvites; }
 
     @Override public TeamLifecycleService teamLifecycle() { return this.teamLifecycleService; }
     @Override public InventoryAndAmmoService inventoryAndAmmo() { return this.inventoryAndAmmoService; }
@@ -387,4 +392,5 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public ProgressionAndSocialService progressionAndSocial() { return this.progressionAndSocialService; }
     @Override public DeathCascadeService deathCascade() { return this.deathCascadeService; }
     @Override public TeleportAndAudioService teleportAndAudio() { return this.teleportAndAudioService; }
+    @Override public net.iakee.hivemind.core.service.HiveManagementService hiveManagement() { return this.hiveManagementService; }
 }

@@ -3,6 +3,7 @@ package net.iakee.hivemind.core.service;
 import net.iakee.hivemind.HiveMindMod;
 import net.iakee.hivemind.command.HiveMindCommand;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveEnchantmentMenuAccess;
 import net.iakee.hivemind.core.HiveEquipmentAccess;
 import net.iakee.hivemind.core.HiveFoodDataAccess;
@@ -246,12 +247,43 @@ public final class TeamLifecycleService {
             return;
         }
         resyncPlayerFromHive(player);
+        syncGroundSleepStateToViewer(player);
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+        HiveMindNetworking.syncToPlayer(player, settings);
+        this.ctx.hiveManagement().syncStateToAll();
         this.ctx.pendingPostLoadChecks().put(
             player.getUUID(),
             this.ctx.server().overworld().getGameTime() + POST_LOAD_SAFETY_DELAY_TICKS
         );
         broadcastInvalidAffinityWarningIfPending();
         announceJoinIfPending(player);
+    }
+
+    public void onPlayerChangedWorld(ServerPlayer player) {
+        if (!this.ctx.isAttached(player)) {
+            return;
+        }
+        syncGroundSleepStateToViewer(player);
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+        HiveMindNetworking.syncToPlayer(player, settings);
+        this.ctx.environmentSync().syncUnderwaterOnJoin(player);
+        this.ctx.hiveManagement().syncStateToPlayer(player);
+    }
+
+    public void syncGroundSleepStateToViewer(ServerPlayer viewer) {
+        for (ServerPlayer other : viewer.level().players()) {
+            HiveLivingEntityAccess access = (HiveLivingEntityAccess) other;
+            boolean groundSleeping = access.hivemind$isGroundSleeping();
+            net.minecraft.core.Direction orientation = access.hivemind$getGroundSleepOrientation();
+            HiveMindNetworking.sendGroundSleepUpdateToViewer(
+                viewer,
+                other,
+                groundSleeping,
+                orientation != null ? orientation : net.minecraft.core.Direction.NORTH
+            );
+        }
     }
 
     private void announceJoinIfPending(ServerPlayer player) {
@@ -263,23 +295,25 @@ public final class TeamLifecycleService {
             return;
         }
         String hiveId = hive.getId();
+        HiveSettings settings = hive.effectiveSettings();
         List<String> otherNames = new ArrayList<>();
         for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
             if (!member.getUUID().equals(player.getUUID())) {
                 otherNames.add(member.getGameProfile().name());
             }
         }
-        int affinityPercent = HiveMindConfig.getAffinityPercent();
+        int affinityPercent = settings.affinity();
         Component summary = HiveJoinMessageFormatter.buildJoinSummaryMessage(hiveId, otherNames, affinityPercent);
         player.sendSystemMessage(HiveMindLang.localizeForPlayer(summary, player));
         if (HiveMindConfig.isVisitorTutorialToastsEnabled()) {
             boolean showCommandsGuide = HiveMindCommand.canUseCommands(player);
             HiveMindNetworking.sendOnboardingToasts(
                 player,
-                HiveMindOnboardingPayload.fromConfig(
+                HiveMindOnboardingPayload.fromSettings(
                     HiveJoinMessageFormatter.displayHiveName(hiveId),
                     otherNames.size(),
-                    showCommandsGuide
+                    showCommandsGuide,
+                    settings
                 )
             );
         }
@@ -318,8 +352,9 @@ public final class TeamLifecycleService {
         HiveMindData data = this.ctx.data();
         HiveMind hive = this.ctx.getHiveForPlayer(player);
         if (hive != null) {
-            if (HiveMindConfig.isFullAffinity() && !player.isDeadOrDying()) {
-                if (HiveMindConfig.isSyncEffectsEnabled()) {
+            HiveSettings settings = hive.effectiveSettings();
+            if (settings.isFullAffinity() && !player.isDeadOrDying()) {
+                if (settings.syncEffects()) {
                     hive.snapshotEffectsFrom(player.getActiveEffects());
                 }
                 hive.setHealth(player.getHealth());
@@ -339,6 +374,7 @@ public final class TeamLifecycleService {
             }
         }
         detachPlayer(player);
+        this.ctx.hiveManagement().syncStateToAll();
     }
 
     public void onPlayerAfterRespawn(ServerPlayer oldPlayer, ServerPlayer newPlayer, boolean alive) {
@@ -352,7 +388,7 @@ public final class TeamLifecycleService {
             hive.markInitializedEmpty();
         }
 
-        if (!alive && HiveMindConfig.isFullAffinity()) {
+        if (!alive && hive.effectiveSettings().isFullAffinity()) {
             boolean anyAliveMember = !this.ctx.getAliveMembers(hiveId).isEmpty();
             if (!anyAliveMember) {
                 hive.resetVitalsForRespawn(newPlayer.getMaxHealth());
@@ -363,6 +399,8 @@ public final class TeamLifecycleService {
         data.setDirty();
         attachPlayer(newPlayer, false, true);
         newPlayer.level().getChunkSource().chunkMap.move(newPlayer);
+        syncGroundSleepStateToViewer(newPlayer);
+        this.ctx.hiveManagement().syncStateToPlayer(newPlayer);
     }
 
     private HiveMind getOrCreateActiveHive(HiveMindData data, String hiveId) {
@@ -390,17 +428,21 @@ public final class TeamLifecycleService {
             }
             data.setDirty();
         }
+        if (!hive.isWorldDefaultHive()) {
+            hive.recordKnownMember(player.getUUID(), player.getGameProfile().name());
+        }
         hive.touchActivity(nowEpoch, gameTime);
         personal.touchActivity(nowEpoch, gameTime);
 
         this.ctx.indexAttachedPlayer(player, hiveId);
+        HiveSettings settings = hive.effectiveSettings();
 
         ((HiveInventoryAccess) player.getInventory())
-            .hivemind$setItems(HiveRoutedNonNullList.create(hive.getItems(), personal.getHotbarItems()));
+            .hivemind$setItems(HiveRoutedNonNullList.create(hive.getItems(), personal.getHotbarItems(), hive::effectiveSettings));
         ((HiveInventoryAccess) player.getEnderChestInventory()).hivemind$setItems(hive.getEnderChestItems());
         HiveEquipmentAccess equipAccess = (HiveEquipmentAccess) ((HiveLivingEntityAccess) player).hivemind$getEquipment();
         equipAccess.hivemind$setEquipmentItems(hive.getEquipmentMap());
-        equipAccess.hivemind$setRoutedMaps(hive.getEquipmentMap(), personal.getEquipmentMap());
+        equipAccess.hivemind$setRoutedMaps(hive.getEquipmentMap(), personal.getEquipmentMap(), hive::effectiveSettings);
         ((HiveFoodDataAccess) player).hivemind$setFoodData(hive.getFoodData());
 
         this.ctx.setSyncingRespawn(true);
@@ -412,7 +454,7 @@ public final class TeamLifecycleService {
 
         ((HivePlayerProgressAccess) player).hivemind$setEnchantmentSeed(hive.getEnchantmentSeed());
 
-        if (HiveMindConfig.isSyncAdvancementsEnabled()) {
+        if (settings.syncAdvancements()) {
             this.ctx.setSyncingAdvancements(true);
             try {
                 ((HivePlayerAdvancementsAccess) player.getAdvancements())
@@ -438,6 +480,7 @@ public final class TeamLifecycleService {
         } else {
             this.ctx.environmentSync().syncUnderwaterOnJoin(player);
         }
+        HiveMindNetworking.syncToPlayer(player, settings);
 
         player.inventoryMenu.sendAllDataToRemote();
     }
@@ -446,7 +489,7 @@ public final class TeamLifecycleService {
         this.ctx.unindexAttachedPlayer(player);
         this.ctx.replicatedCoarseEffects().remove(player.getUUID());
         this.ctx.effectSync().clearReplicatedEffectsFromPlayer(player);
-        HiveMindNetworking.syncUnderwaterToPlayer(player, false);
+        HiveMindNetworking.syncUnderwaterToPlayer(player, false, false);
         this.ctx.activeDeathLootTargets().remove(player.getUUID());
         this.ctx.deadScreenPlayers().remove(player.getUUID());
         this.ctx.deferredHeldItemSyncs().remove(player.getUUID());
@@ -458,7 +501,7 @@ public final class TeamLifecycleService {
         ((HiveInventoryAccess) player.getEnderChestInventory())
             .hivemind$setItems(NonNullList.withSize(HiveMind.ENDER_CHEST_SIZE, ItemStack.EMPTY));
         HiveEquipmentAccess equipAccess = (HiveEquipmentAccess) ((HiveLivingEntityAccess) player).hivemind$getEquipment();
-        equipAccess.hivemind$setRoutedMaps(null, null);
+        equipAccess.hivemind$setRoutedMaps(null, null, null);
         equipAccess.hivemind$setEquipmentItems(new EnumMap<>(EquipmentSlot.class));
         ((HiveFoodDataAccess) player).hivemind$setFoodData(new FoodData());
     }
@@ -501,7 +544,8 @@ public final class TeamLifecycleService {
         boolean forceApplyEffects,
         boolean snapshotFromOtherMember
     ) {
-        if (HiveMindConfig.isFullAffinity()) {
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.isFullAffinity()) {
             ServerPlayer otherAliveRep = null;
             if (snapshotFromOtherMember) {
                 for (ServerPlayer member : this.ctx.getAliveMembers(hiveId)) {
@@ -513,7 +557,7 @@ public final class TeamLifecycleService {
             }
 
             if (otherAliveRep != null) {
-                if (HiveMindConfig.isSyncEffectsEnabled()) {
+                if (settings.syncEffects()) {
                     hive.snapshotEffectsFrom(otherAliveRep.getActiveEffects());
                 }
                 hive.setHealth(otherAliveRep.getHealth());
@@ -523,7 +567,7 @@ public final class TeamLifecycleService {
                 this.ctx.data().setDirty();
             }
 
-            if (HiveMindConfig.isSyncEffectsEnabled() && (forceApplyEffects || this.ctx.effectSync().effectsDiffer(player, hive))) {
+            if (settings.syncEffects() && (forceApplyEffects || this.ctx.effectSync().effectsDiffer(player, hive))) {
                 this.ctx.effectSync().applyHiveEffectsToPlayer(player, hive);
             }
 
@@ -567,7 +611,11 @@ public final class TeamLifecycleService {
             player.experienceLevel
         ));
         HiveMind currentHive = this.ctx.getHiveForPlayer(player);
-        HiveMindNetworking.syncUnderwaterToPlayer(player, currentHive != null && currentHive.isAnyMemberUnderwater());
+        HiveMindNetworking.syncUnderwaterToPlayer(
+            player,
+            settings.underwaterMuffle(),
+            currentHive != null && currentHive.isAnyMemberUnderwater()
+        );
     }
 
     public void beginTeamMutation() {
@@ -589,6 +637,7 @@ public final class TeamLifecycleService {
             return;
         }
 
+        boolean anyChanged = false;
         for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {
             String currentHiveId = this.ctx.getAttachedHiveId(player.getUUID());
             if (currentHiveId == null) {
@@ -596,6 +645,7 @@ public final class TeamLifecycleService {
             }
             String expectedHiveId = this.ctx.resolvePlayerHiveId(player);
             if (!expectedHiveId.equals(currentHiveId)) {
+                anyChanged = true;
                 this.ctx.inventoryAndAmmo().releaseAmmoReservation(player, null);
                 if (player.isUsingItem()) {
                     player.stopUsingItem();
@@ -603,6 +653,7 @@ public final class TeamLifecycleService {
                 HiveMind oldHive = this.ctx.data().getIfPresent(currentHiveId);
                 if (oldHive != null) {
                     oldHive.clearPlayerRemainders(player.getUUID());
+                    oldHive.removeKnownMember(player.getUUID());
                     this.ctx.data().setDirty();
                 }
                 this.ctx.pendingDamageSources().remove(player.getUUID());
@@ -612,6 +663,9 @@ public final class TeamLifecycleService {
                 detachPlayer(player);
                 attachPlayer(player, false, true);
             }
+        }
+        if (anyChanged) {
+            this.ctx.hiveManagement().syncStateToAll();
         }
     }
 
@@ -623,6 +677,7 @@ public final class TeamLifecycleService {
             hive.markOrphaned(Instant.now().getEpochSecond());
             this.ctx.data().setDirty();
         }
+        this.ctx.hiveManagement().syncStateToAll();
     }
 
     public void onTeamAdded(PlayerTeam team) {
@@ -631,6 +686,7 @@ public final class TeamLifecycleService {
         if (existing != null && existing.isOrphaned()) {
             this.ctx.data().removeHive(hiveId);
         }
+        this.ctx.hiveManagement().syncStateToAll();
     }
 
     public void onConfigChanged() {
@@ -644,104 +700,130 @@ public final class TeamLifecycleService {
         }
         HiveMindData data = this.ctx.data();
         for (HiveMind hive : data.getAll()) {
-            hive.clearHazardWindows();
-        }
-        boolean currentSyncEffects = HiveMindConfig.isSyncEffectsEnabled();
-        boolean currentSyncAdvancements = HiveMindConfig.isSyncAdvancementsEnabled();
-        boolean advancementsBecameEnabled = !this.ctx.isLastAppliedSyncAdvancements() && currentSyncAdvancements;
-        int currentAffinityPercent = HiveMindConfig.getAffinityPercent();
-        boolean affinityBecameFull = this.ctx.getLastAppliedAffinityPercent() < HiveMindConfig.MAX_AFFINITY
-            && HiveMindConfig.isFullAffinity();
-        if (this.ctx.isLastAppliedSyncEffects() && !currentSyncEffects) {
-            for (HiveMind hive : data.getAll()) {
-                hive.getEffects().clear();
-                hive.clearAllEffectRemainders();
-                hive.clearPrimaryEffectTickers();
+            if (!hive.isCustomSettings()) {
+                applySettingsTransitionForHive(hive, null, HiveMindConfig.toHiveSettings());
             }
         }
-        if (HiveMindConfig.isFullAffinity() || !currentSyncEffects || currentAffinityPercent <= 0) {
-            this.ctx.effectSync().clearReplicatedEffectsFromAllAttached();
-        }
-        this.ctx.setLastAppliedSyncEffects(currentSyncEffects);
-        this.ctx.setLastAppliedSyncAdvancements(currentSyncAdvancements);
-        this.ctx.setLastAppliedAffinityPercent(currentAffinityPercent);
-        if (advancementsBecameEnabled) {
-            for (String hiveId : this.ctx.getActiveHiveIds()) {
-                HiveMind hive = data.getIfPresent(hiveId);
-                if (hive == null) {
-                    continue;
-                }
-                List<ServerPlayer> online = this.ctx.getOnlineMembers(hiveId);
-                for (ServerPlayer member : online) {
-                    ((HivePlayerAdvancementsAccess) member.getAdvancements())
-                        .hivemind$exportProgress()
-                        .forEach((advId, memberProg) -> {
-                            AdvancementHolder holder = this.ctx.server().getAdvancements().get(advId);
-                            if (holder != null) {
-                                for (String criterion : memberProg.getCompletedCriteria()) {
-                                    hive.grantAdvancementCriterion(holder, criterion);
-                                }
-                            }
-                        });
-                }
-                this.ctx.setSyncingAdvancements(true);
-                try {
-                    for (ServerPlayer member : online) {
-                        ((HivePlayerAdvancementsAccess) member.getAdvancements())
-                            .hivemind$syncFromHive(this.ctx.server().getAdvancements(), hive.getAdvancements());
-                    }
-                } finally {
-                    this.ctx.setSyncingAdvancements(false);
-                }
-            }
-        }
-        if (HiveMindConfig.isFullAffinity()) {
-            this.ctx.pendingDamageSources().clear();
-            for (String hiveId : this.ctx.getActiveHiveIds()) {
-                HiveMind hive = data.getIfPresent(hiveId);
-                if (hive == null) {
-                    continue;
-                }
-                hive.clearAllPlayerRemainders();
-                List<ServerPlayer> alive = this.ctx.getAliveMembers(hiveId);
-                if (!alive.isEmpty()) {
-                    ServerPlayer rep = alive.getFirst();
-                    if (HiveMindConfig.isSyncEffectsEnabled()) {
-                        if (affinityBecameFull) {
-                            this.ctx.effectSync().snapshotMergedNonReplicatedEffects(hive, alive);
-                        } else {
-                            hive.snapshotEffectsFrom(rep.getActiveEffects());
-                        }
-                    }
-                    hive.setHealth(rep.getHealth());
-                    hive.setAbsorption(rep.getAbsorptionAmount());
-                }
-            }
-        }
-        for (String hiveId : this.ctx.getActiveHiveIds()) {
-            HiveMind hive = data.getIfPresent(hiveId);
-            if (hive != null) {
-                List<ServerPlayer> alive = this.ctx.getAliveMembers(hiveId);
-                hive.setAnyMemberUnderwater(this.ctx.environmentSync().computeHiveUnderwaterState(alive));
-            }
-        }
+        this.ctx.setLastAppliedSyncEffects(HiveMindConfig.isSyncEffectsEnabled());
+        this.ctx.setLastAppliedSyncAdvancements(HiveMindConfig.isSyncAdvancementsEnabled());
+        this.ctx.setLastAppliedAffinityPercent(HiveMindConfig.getAffinityPercent());
         for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {
-            if (this.ctx.isAttached(player)) {
+            HiveMind hive = this.ctx.getHiveForPlayer(player);
+            if (hive != null && !hive.isCustomSettings()) {
                 resyncPlayerFromHive(player, false);
+                HiveMindNetworking.syncToPlayer(player, hive.effectiveSettings());
             }
         }
         data.setDirty();
-        HiveMindNetworking.syncToAll(this.ctx.server());
-        for (String hiveId : this.ctx.getActiveHiveIds()) {
-            HiveMind hive = data.getIfPresent(hiveId);
-            if (hive != null) {
-                boolean underwater = hive.isAnyMemberUnderwater();
-                for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
-                    HiveMindNetworking.syncUnderwaterToPlayer(member, underwater);
-                }
+        this.ctx.effectSync().syncTranslucencyIfChanged();
+        this.ctx.hiveManagement().syncStateToAll();
+    }
+
+    public void onHiveSettingsChanged(HiveMind hive, @Nullable ServerPlayer initiator) {
+        if (hive == null) {
+            return;
+        }
+        HiveMindData data = this.ctx.data();
+        HiveSettings nextSettings = hive.effectiveSettings();
+        this.ctx.inventoryAndAmmo().prepareSlotSyncTransitionForHive(
+            hive,
+            initiator,
+            hive.getLastAppliedSlotSync(),
+            nextSettings.slotSyncState()
+        );
+        applySettingsTransitionForHive(hive, initiator, nextSettings);
+        String hiveId = hive.getId();
+        for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
+            resyncPlayerFromHive(member, false);
+            HiveMindNetworking.syncToPlayer(member, nextSettings);
+        }
+        data.setDirty();
+        this.ctx.effectSync().syncTranslucencyIfChanged();
+    }
+
+    private void applySettingsTransitionForHive(
+        HiveMind hive,
+        @Nullable ServerPlayer initiator,
+        HiveSettings nextSettings
+    ) {
+        String hiveId = hive.getId();
+        hive.clearHazardWindows();
+
+        boolean prevEffects = hive.isLastAppliedSyncEffects();
+        boolean nextEffects = nextSettings.syncEffects();
+        boolean prevAdvancements = hive.isLastAppliedSyncAdvancements();
+        boolean nextAdvancements = nextSettings.syncAdvancements();
+        int prevAffinity = hive.getLastAppliedAffinityPercent();
+        int nextAffinity = nextSettings.affinity();
+        boolean affinityBecameFull = prevAffinity < HiveMindConfig.MAX_AFFINITY && nextSettings.isFullAffinity();
+
+        if (prevEffects && !nextEffects) {
+            hive.getEffects().clear();
+            hive.clearAllEffectRemainders();
+            hive.clearPrimaryEffectTickers();
+        }
+        if (nextSettings.isFullAffinity() || !nextEffects || nextAffinity <= 0) {
+            for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
+                this.ctx.replicatedCoarseEffects().remove(member.getUUID());
+                this.ctx.effectSync().clearReplicatedEffectsFromPlayer(member);
             }
         }
-        this.ctx.effectSync().syncTranslucencyIfChanged();
+
+        hive.setLastAppliedSlotSync(nextSettings.slotSyncState());
+        hive.setLastAppliedSyncEffects(nextEffects);
+        hive.setLastAppliedSyncAdvancements(nextAdvancements);
+        hive.setLastAppliedAffinityPercent(nextAffinity);
+
+        List<ServerPlayer> online = this.ctx.getOnlineMembers(hiveId);
+        if (!prevAdvancements && nextAdvancements && !online.isEmpty()) {
+            for (ServerPlayer member : online) {
+                ((HivePlayerAdvancementsAccess) member.getAdvancements())
+                    .hivemind$exportProgress()
+                    .forEach((advId, memberProg) -> {
+                        AdvancementHolder holder = this.ctx.server().getAdvancements().get(advId);
+                        if (holder != null) {
+                            for (String criterion : memberProg.getCompletedCriteria()) {
+                                hive.grantAdvancementCriterion(holder, criterion);
+                            }
+                        }
+                    });
+            }
+            this.ctx.setSyncingAdvancements(true);
+            try {
+                for (ServerPlayer member : online) {
+                    ((HivePlayerAdvancementsAccess) member.getAdvancements())
+                        .hivemind$syncFromHive(this.ctx.server().getAdvancements(), hive.getAdvancements());
+                }
+            } finally {
+                this.ctx.setSyncingAdvancements(false);
+            }
+        }
+
+        List<ServerPlayer> alive = this.ctx.getAliveMembers(hiveId);
+        if (nextSettings.isFullAffinity()) {
+            for (ServerPlayer member : online) {
+                this.ctx.pendingDamageSources().remove(member.getUUID());
+            }
+            hive.clearAllPlayerRemainders();
+            if (!alive.isEmpty()) {
+                ServerPlayer rep = alive.getFirst();
+                if (nextEffects) {
+                    if (affinityBecameFull) {
+                        this.ctx.effectSync().snapshotMergedNonReplicatedEffects(hive, alive);
+                    } else {
+                        hive.snapshotEffectsFrom(rep.getActiveEffects());
+                    }
+                }
+                hive.setHealth(rep.getHealth());
+                hive.setAbsorption(rep.getAbsorptionAmount());
+            }
+        }
+
+        boolean underwater = this.ctx.environmentSync().computeHiveUnderwaterState(hive, alive);
+        hive.setAnyMemberUnderwater(underwater);
+        for (ServerPlayer member : online) {
+            HiveMindNetworking.syncUnderwaterToPlayer(member, nextSettings.underwaterMuffle(), underwater);
+        }
     }
 
     public void onEndServerTick() {
@@ -801,21 +883,22 @@ public final class TeamLifecycleService {
                 }
             }
 
-            if (!aliveMembers.isEmpty() && HiveMindConfig.isFullAffinity()) {
+            HiveSettings settings = hive.effectiveSettings();
+            if (!aliveMembers.isEmpty() && settings.isFullAffinity()) {
                 this.ctx.environmentSync().tickHiveEnvironment(hive, aliveMembers, gameTime, data);
                 ServerPlayer rep = aliveMembers.getFirst();
-                if (HiveMindConfig.isSyncEffectsEnabled()) {
+                if (settings.syncEffects()) {
                     hive.snapshotEffectsFrom(rep.getActiveEffects());
                 }
                 hive.setHealth(rep.getHealth());
                 hive.setAbsorption(rep.getAbsorptionAmount());
             }
 
-            boolean underwaterNow = this.ctx.environmentSync().computeHiveUnderwaterState(aliveMembers);
+            boolean underwaterNow = this.ctx.environmentSync().computeHiveUnderwaterState(hive, aliveMembers);
             if (underwaterNow != hive.isAnyMemberUnderwater()) {
                 hive.setAnyMemberUnderwater(underwaterNow);
                 for (ServerPlayer member : members) {
-                    HiveMindNetworking.syncUnderwaterToPlayer(member, underwaterNow);
+                    HiveMindNetworking.syncUnderwaterToPlayer(member, settings.underwaterMuffle(), underwaterNow);
                 }
             }
         }

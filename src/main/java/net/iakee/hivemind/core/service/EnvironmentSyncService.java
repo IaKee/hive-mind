@@ -1,6 +1,6 @@
 package net.iakee.hivemind.core.service;
 
-import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.effect.HiveMindMobEffects;
 import net.iakee.hivemind.core.HiveLivingEntityAccess;
 import net.iakee.hivemind.core.HiveMind;
@@ -34,16 +34,18 @@ public final class EnvironmentSyncService {
     public void syncUnderwaterOnJoin(ServerPlayer player) {
         HiveMind hive = this.ctx.getHiveForPlayer(player);
         if (hive != null) {
-            boolean underwater = computeHiveUnderwaterState(this.ctx.getAliveMembers(hive.getId()));
+            HiveSettings settings = hive.effectiveSettings();
+            boolean underwater = computeHiveUnderwaterState(hive, this.ctx.getAliveMembers(hive.getId()));
             hive.setAnyMemberUnderwater(underwater);
-            HiveMindNetworking.syncUnderwaterToPlayer(player, underwater);
+            HiveMindNetworking.syncUnderwaterToPlayer(player, settings.underwaterMuffle(), underwater);
         } else {
-            HiveMindNetworking.syncUnderwaterToPlayer(player, false);
+            HiveMindNetworking.syncUnderwaterToPlayer(player, false, false);
         }
     }
 
-    public boolean computeHiveUnderwaterState(List<ServerPlayer> aliveMembers) {
-        if (!HiveMindConfig.isUnderwaterMuffleEnabled() || HiveMindConfig.getAffinityPercent() <= 0) {
+    public boolean computeHiveUnderwaterState(HiveMind hive, List<ServerPlayer> aliveMembers) {
+        HiveSettings settings = hive.effectiveSettings();
+        if (!settings.underwaterMuffle() || settings.affinity() <= 0) {
             return false;
         }
         for (ServerPlayer member : aliveMembers) {
@@ -77,9 +79,10 @@ public final class EnvironmentSyncService {
                 drowners.add(member);
             }
         }
+        HiveSettings settings = hive.effectiveSettings();
         int prevAir = hive.getAirSupply();
         if (!drowners.isEmpty()) {
-            int drainSteps = HiveMindConfig.isUnderwaterBreathCapped1x() ? 1 : drowners.size();
+            int drainSteps = settings.isUnderwaterBreathCapped1x() ? 1 : drowners.size();
             int currentAir = prevAir;
             int maxAir = Math.max(1, drowners.getFirst().getMaxAirSupply());
             for (int i = 0; i < drainSteps; i++) {
@@ -131,7 +134,7 @@ public final class EnvironmentSyncService {
                 hive.setRemainingFireTicks(0);
             } else {
                 if (!vulnerableBurners.isEmpty() && prevFire % 20 == 0) {
-                    int burnCount = HiveMindConfig.isDotDamageCapped1x() ? 1 : vulnerableBurners.size();
+                    int burnCount = settings.isDotDamageCapped1x() ? 1 : vulnerableBurners.size();
                     for (int i = 0; i < burnCount; i++) {
                         ServerPlayer burner = vulnerableBurners.get(i);
                         burner.hurtServer(burner.level(), burner.damageSources().onFire(), 1.0F);
@@ -156,12 +159,12 @@ public final class EnvironmentSyncService {
         }
         if (!freezers.isEmpty()) {
             ServerPlayer leadFreezer = freezers.getFirst();
-            int increment = HiveMindConfig.isDotDamageCapped1x() ? 1 : freezers.size();
+            int increment = settings.isDotDamageCapped1x() ? 1 : freezers.size();
             if (hive.tryClaimFreezeIncrement(gameTime)) {
                 hive.setTicksFrozen(Math.min(leadFreezer.getTicksRequiredToFreeze(), prevFreeze + increment));
             }
             if (gameTime % 40 == 0 && hive.getTicksFrozen() >= leadFreezer.getTicksRequiredToFreeze()) {
-                int freezeHurtCount = HiveMindConfig.isDotDamageCapped1x() ? 1 : freezers.size();
+                int freezeHurtCount = settings.isDotDamageCapped1x() ? 1 : freezers.size();
                 for (int i = 0; i < freezeHurtCount; i++) {
                     ServerPlayer freezer = freezers.get(i);
                     freezer.hurtServer(freezer.level(), freezer.damageSources().freeze(), 1.0F);
@@ -198,7 +201,6 @@ public final class EnvironmentSyncService {
 
     public void onPlayerIgnited(Entity entity) {
         if (this.ctx.isSyncingEnvironment()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -206,7 +208,7 @@ public final class EnvironmentSyncService {
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity()) {
             return;
         }
 
@@ -221,7 +223,6 @@ public final class EnvironmentSyncService {
 
     public void onPlayerClearFire(Entity entity) {
         if (this.ctx.isSyncingEnvironment()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -229,7 +230,7 @@ public final class EnvironmentSyncService {
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null || hive.getRemainingFireTicks() <= 0) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity() || hive.getRemainingFireTicks() <= 0) {
             return;
         }
 
@@ -254,7 +255,6 @@ public final class EnvironmentSyncService {
 
     public void onPlayerTicksFrozenChanged(Entity entity, int ticks) {
         if (this.ctx.isSyncingEnvironment()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -262,7 +262,7 @@ public final class EnvironmentSyncService {
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity()) {
             return;
         }
 
@@ -287,7 +287,6 @@ public final class EnvironmentSyncService {
 
     public void onPlayerAirSupplyChanged(Entity entity, int supply) {
         if (this.ctx.isSyncingEnvironment()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -295,7 +294,7 @@ public final class EnvironmentSyncService {
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null || hive.getAirSupply() == supply) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity() || hive.getAirSupply() == supply) {
             return;
         }
 
@@ -331,7 +330,9 @@ public final class EnvironmentSyncService {
                 }
             }
         }
-        double effectiveBonus = Math.max(ownBonus, maxOtherBonus * HiveMindConfig.getAffinityFactor());
+        double effectiveBonus = Math.max(ownBonus, maxOtherBonus * (this.ctx.data().getIfPresent(hiveId) != null
+            ? this.ctx.data().getIfPresent(hiveId).effectiveSettings().affinityFactor()
+            : 1.0F));
         if (effectiveBonus > 0.0D && player.getRandom().nextDouble() >= 1.0D / (effectiveBonus + 1.0D)) {
             return OptionalInt.of(currentSupply);
         }

@@ -17,4 +17,6 @@ public interface HiveLivingEntityAccess {
     void hivemind$setGroundSleeping(boolean groundSleeping, @Nullable Direction orientation);
 
     boolean hivemind$isGroundSleeping();
+
+    @Nullable Direction hivemind$getGroundSleepOrientation();
 }

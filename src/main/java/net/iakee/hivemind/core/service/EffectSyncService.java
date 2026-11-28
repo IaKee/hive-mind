@@ -1,6 +1,7 @@
 package net.iakee.hivemind.core.service;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.effect.HiveMindMobEffects;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
@@ -99,6 +100,12 @@ public final class EffectSyncService {
         }
     }
 
+    public void clearReplicatedEffectsFromHive(String hiveId) {
+        for (ServerPlayer player : this.ctx.getOnlineMembers(hiveId)) {
+            clearReplicatedEffectsFromPlayer(player);
+        }
+    }
+
     public void clearReplicatedEffectsFromAllAttached() {
         for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {
             if (this.ctx.isAttached(player)) {
@@ -144,18 +151,21 @@ public final class EffectSyncService {
         HiveMindContexts.SplashImpactState splashImpact = this.ctx.getSplashImpact();
         if (splashImpact == null
             || this.ctx.isSyncingEffects()
-            || !HiveMindConfig.isSyncEffectsEnabled()
-            || !HiveMindConfig.isFullAffinity()
             || !(target instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
             return false;
         }
-        if (!player.canBeAffected(effect)) {
+        String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
+        HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
+        if (hive == null) {
             return false;
         }
-        String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
-        if (hiveId == null) {
+        HiveSettings settings = hive.effectiveSettings();
+        if (!settings.syncEffects() || !settings.isFullAffinity()) {
+            return false;
+        }
+        if (!player.canBeAffected(effect)) {
             return false;
         }
         splashImpact.record(hiveId, effect);
@@ -171,14 +181,14 @@ public final class EffectSyncService {
         HiveMindContexts.SplashImpactState splashImpact = this.ctx.getSplashImpact();
         if (splashImpact == null
             || this.ctx.isSyncingEffects()
-            || !HiveMindConfig.isFullAffinity()
             || !(target instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
             return false;
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
-        if (hiveId == null) {
+        HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
+        if (hive == null || !hive.effectiveSettings().isFullAffinity()) {
             return false;
         }
         splashImpact.recordInstantaneous(hiveId, mobEffect, player, amplifier, healthFactor);
@@ -297,8 +307,6 @@ public final class EffectSyncService {
 
     public void onEffectDowngraded(LivingEntity entity, MobEffectInstance effect) {
         if (this.ctx.isSyncingEffects()
-            || !HiveMindConfig.isSyncEffectsEnabled()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -307,6 +315,10 @@ public final class EffectSyncService {
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
         if (hive == null) {
+            return;
+        }
+        HiveSettings settings = hive.effectiveSettings();
+        if (!settings.syncEffects() || !settings.isFullAffinity()) {
             return;
         }
 
@@ -333,30 +345,24 @@ public final class EffectSyncService {
 
     public double getEffectiveReplicatedEffectFactor(LivingEntity entity) {
         if (entity instanceof ServerPlayer player && this.ctx.isAttached(player)) {
-            if (HiveMindConfig.isFullAffinity()) {
+            HiveMind hive = this.ctx.getHiveForPlayer(player);
+            HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+            if (settings.isFullAffinity()) {
                 return 1.0D;
             }
-            if (!HiveMindConfig.isSyncEffectsEnabled()) {
+            if (!settings.syncEffects()) {
                 return 0.0D;
             }
-            return HiveMindConfig.getAffinityFactorDouble();
+            return settings.affinityFactorDouble();
         }
         return HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
     }
 
     public void onEffectAddedOrUpdated(LivingEntity entity, MobEffectInstance effect, @Nullable Entity source) {
         if (this.ctx.isSyncingEffects()
-            || !HiveMindConfig.isSyncEffectsEnabled()
-            || (this.ctx.getSplashImpact() != null && HiveMindConfig.isFullAffinity())
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
-            return;
-        }
-        if (HiveMindMobEffects.isReplicatedEffect(effect.getEffect())) {
-            if (HiveMindConfig.isFullAffinity() || HiveMindConfig.getAffinityPercent() <= 0) {
-                clearReplicatedEffectsFromPlayer(player);
-            }
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
@@ -364,9 +370,19 @@ public final class EffectSyncService {
         if (hive == null) {
             return;
         }
+        HiveSettings settings = hive.effectiveSettings();
+        if (!settings.syncEffects() || (this.ctx.getSplashImpact() != null && settings.isFullAffinity())) {
+            return;
+        }
+        if (HiveMindMobEffects.isReplicatedEffect(effect.getEffect())) {
+            if (settings.isFullAffinity() || settings.affinity() <= 0) {
+                clearReplicatedEffectsFromPlayer(player);
+            }
+            return;
+        }
 
-        if (!HiveMindConfig.isFullAffinity()) {
-            handlePartialAffinityEffectAdded(player, hiveId, hive, effect, source);
+        if (!settings.isFullAffinity()) {
+            handlePartialAffinityEffectAdded(player, hiveId, hive, settings, effect, source);
             return;
         }
 
@@ -406,6 +422,7 @@ public final class EffectSyncService {
         ServerPlayer player,
         String hiveId,
         HiveMind hive,
+        HiveSettings settings,
         MobEffectInstance effect,
         @Nullable Entity source
     ) {
@@ -422,7 +439,7 @@ public final class EffectSyncService {
             return;
         }
 
-        double factor = HiveMindConfig.getAffinityFactorDouble();
+        double factor = settings.affinityFactorDouble();
         if (factor <= 0.0D) {
             return;
         }
@@ -729,7 +746,6 @@ public final class EffectSyncService {
 
     public void onEffectsRemoved(LivingEntity entity, Collection<MobEffectInstance> removedEffects) {
         if (this.ctx.isSyncingEffects()
-            || !HiveMindConfig.isSyncEffectsEnabled()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -740,8 +756,12 @@ public final class EffectSyncService {
         if (hive == null) {
             return;
         }
+        HiveSettings settings = hive.effectiveSettings();
+        if (!settings.syncEffects()) {
+            return;
+        }
 
-        if (!HiveMindConfig.isFullAffinity()) {
+        if (!settings.isFullAffinity()) {
             List<ServerPlayer> alive = this.ctx.getAliveMembers(hiveId);
             for (MobEffectInstance removed : removedEffects) {
                 if (MobEffects.INFESTED.equals(removed.getEffect())) {
@@ -819,23 +839,23 @@ public final class EffectSyncService {
         if (!(entity instanceof ServerPlayer player) || !this.ctx.isAttached(player) || player.isDeadOrDying()) {
             return true;
         }
+        String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
+        HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
+        if (hive == null) {
+            return true;
+        }
+        HiveSettings settings = hive.effectiveSettings();
         boolean alwaysDeduplicated = effectHolder.is(MobEffects.SATURATION);
-        if (!alwaysDeduplicated && (!HiveMindConfig.isFullAffinity() || !HiveMindConfig.isSyncEffectsEnabled())) {
+        if (!alwaysDeduplicated && (!settings.isFullAffinity() || !settings.syncEffects())) {
             return true;
         }
         boolean isDotEffect = effectHolder.is(MobEffects.POISON) || effectHolder.is(MobEffects.WITHER);
-        if (isDotEffect && !HiveMindConfig.isDotDamageCapped1x()) {
+        if (isDotEffect && !settings.isDotDamageCapped1x()) {
             return true;
         }
         if (!alwaysDeduplicated
             && !isDotEffect
             && !effectHolder.is(MobEffects.REGENERATION)) {
-            return true;
-        }
-
-        String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
-        HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
             return true;
         }
 
@@ -865,11 +885,13 @@ public final class EffectSyncService {
                 flags |= 4;
             }
         }
-        if (HiveMindConfig.isFullAffinity() || !HiveMindConfig.isSyncEffectsEnabled()) {
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+        if (settings.isFullAffinity() || !settings.syncEffects()) {
             return flags;
         }
         boolean isDotEffect = effectHolder.is(MobEffects.POISON) || effectHolder.is(MobEffects.WITHER);
-        if ((!isDotEffect || HiveMindConfig.isDotDamageCapped1x()) && !this.ctx.isSuppressAffinityVitalsCascade()) {
+        if ((!isDotEffect || settings.isDotDamageCapped1x()) && !this.ctx.isSuppressAffinityVitalsCascade()) {
             this.ctx.setSuppressAffinityVitalsCascade(true);
             flags |= 1;
         }
@@ -893,13 +915,17 @@ public final class EffectSyncService {
     }
 
     public double getInfestedChanceScale(LivingEntity entity) {
-        if (HiveMindConfig.isFullAffinity()
-            || !HiveMindConfig.isSyncEffectsEnabled()
-            || !(entity instanceof ServerPlayer player)
-            || !this.ctx.isAttached(player)) {
+        if (!(entity instanceof ServerPlayer player) || !this.ctx.isAttached(player)) {
             return 1.0D;
         }
         HiveMind hive = this.ctx.getHiveForPlayer(player);
-        return hive != null ? hive.getInfestedChanceScale(player.getUUID()) : 1.0D;
+        if (hive == null) {
+            return 1.0D;
+        }
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.isFullAffinity() || !settings.syncEffects()) {
+            return 1.0D;
+        }
+        return hive.getInfestedChanceScale(player.getUUID());
     }
 }

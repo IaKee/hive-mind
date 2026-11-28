@@ -53,6 +53,8 @@ public final class HiveMindContexts {
 
         HiveMindData data();
 
+        @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
+
         Set<UUID> deferredHeldItemSyncs();
 
         Map<UUID, Map<Integer, ItemStack>> lastSentInventoryStacks();
@@ -195,6 +197,8 @@ public final class HiveMindContexts {
     public interface DeathCascade extends HiveLookup {
         HiveMindData data();
 
+        @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
+
         Map<UUID, DamageSource> dyingDamageSources();
 
         Map<UUID, ServerPlayer> activeDeathLootTargets();
@@ -229,6 +233,8 @@ public final class HiveMindContexts {
     }
 
     public interface TeleportAudio extends HiveLookup {
+        HiveMindData data();
+
         Collection<String> getActiveHiveIds();
 
         boolean isCascadingDeath();
@@ -319,6 +325,8 @@ public final class HiveMindContexts {
 
         void setTeamMutationDepth(int depth);
 
+        Map<UUID, Set<String>> pendingInvites();
+
         TeamLifecycleService teamLifecycle();
 
         InventoryAndAmmoService inventoryAndAmmo();
@@ -326,6 +334,10 @@ public final class HiveMindContexts {
         EffectSyncService effectSync();
 
         EnvironmentSyncService environmentSync();
+
+        ProgressionAndSocialService progressionAndSocial();
+
+        HiveManagementService hiveManagement();
     }
 
     public record AmmoReservation(

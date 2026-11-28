@@ -53,21 +53,38 @@ public record HiveMindOnboardingPayload(
         output.writeBoolean(this.includeCommandsGuide);
     }
 
+    public static HiveMindOnboardingPayload fromSettings(
+        String hiveName,
+        int otherMemberCount,
+        boolean includeCommandsGuide,
+        net.iakee.hivemind.config.HiveSettings settings
+    ) {
+        net.iakee.hivemind.config.HiveSettings safe = settings != null
+            ? settings
+            : net.iakee.hivemind.config.HiveSettings.defaults();
+        return new HiveMindOnboardingPayload(
+            hiveName,
+            Math.max(0, otherMemberCount),
+            safe.affinity(),
+            safe.syncHotbar(),
+            safe.syncEffects(),
+            safe.syncAdvancements(),
+            safe.comunism(),
+            safe.sharedPortals(),
+            includeCommandsGuide
+        );
+    }
+
     public static HiveMindOnboardingPayload fromConfig(
         String hiveName,
         int otherMemberCount,
         boolean includeCommandsGuide
     ) {
-        return new HiveMindOnboardingPayload(
+        return fromSettings(
             hiveName,
-            Math.max(0, otherMemberCount),
-            HiveMindConfig.getAffinityPercent(),
-            HiveMindConfig.isSyncHotbarEnabled(),
-            HiveMindConfig.isSyncEffectsEnabled(),
-            HiveMindConfig.isSyncAdvancementsEnabled(),
-            HiveMindConfig.isComunismEnabled(),
-            HiveMindConfig.isSharedPortalsEnabled(),
-            includeCommandsGuide
+            otherMemberCount,
+            includeCommandsGuide,
+            HiveMindConfig.toHiveSettings()
         );
     }
 

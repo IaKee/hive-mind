@@ -3,6 +3,7 @@ package net.iakee.hivemind.core;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.core.service.ProgressionAndSocialService;
 import net.iakee.hivemind.core.service.TeamLifecycleService;
+import net.iakee.hivemind.network.HiveMindNetworking;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
@@ -42,7 +43,16 @@ import java.util.UUID;
  * Delegates all runtime state and domain logic to per-server {@link HiveMindCoordinator} services.
  */
 public final class HiveMindManager {
+    private static volatile java.util.function.DoubleSupplier clientReplicatedEffectFactorSupplier =
+        () -> HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
+
     private HiveMindManager() {
+    }
+
+    public static void setClientReplicatedEffectFactorSupplier(java.util.function.DoubleSupplier supplier) {
+        clientReplicatedEffectFactorSupplier = supplier != null
+            ? supplier
+            : () -> HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
     }
 
     private static @Nullable HiveMindCoordinator coordinator(@Nullable MinecraftServer server) {
@@ -86,7 +96,88 @@ public final class HiveMindManager {
     }
 
     public static boolean isFullAffinityEnvironmentShared(Object entity) {
-        return isAttachedServerPlayer(entity) && HiveMindConfig.isFullAffinity();
+        if (!(entity instanceof ServerPlayer player)) {
+            return false;
+        }
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator == null || !coordinator.isAttached(player)) {
+            return false;
+        }
+        HiveMind hive = coordinator.getHiveForPlayer(player);
+        return hive != null && hive.effectiveSettings().isFullAffinity();
+    }
+
+    public static net.iakee.hivemind.config.HiveSettings effectiveSettingsForPlayer(ServerPlayer player) {
+        HiveMind hive = getHiveForPlayer(player);
+        return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+    }
+
+    public static void syncStateOnJoin(ServerPlayer player) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            HiveMindNetworking.syncToPlayer(player, effectiveSettingsForPlayer(player));
+            coordinator.hiveManagement().syncStateToPlayer(player);
+        }
+    }
+
+    public static void onPlayerChangedWorld(ServerPlayer player) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.teamLifecycle().onPlayerChangedWorld(player);
+        }
+    }
+
+    public static void handleCreateHive(
+        ServerPlayer player,
+        String name,
+        net.iakee.hivemind.config.HivePrivacyMode privacyMode,
+        String password
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleCreateHive(player, name, privacyMode, password);
+        }
+    }
+
+    public static void handleJoinHive(ServerPlayer player, String hiveId, String password) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleJoinHive(player, hiveId, password);
+        }
+    }
+
+    public static void handleHiveAction(
+        ServerPlayer player,
+        net.iakee.hivemind.network.HiveMindHiveActionPayload payload
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleHiveAction(player, payload);
+        }
+    }
+
+    public static void handleUpdateHiveMeta(
+        ServerPlayer player,
+        String hiveId,
+        net.iakee.hivemind.config.HivePrivacyMode privacyMode,
+        boolean changePassword,
+        String newPassword
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleUpdateHiveMeta(player, hiveId, privacyMode, changePassword, newPassword);
+        }
+    }
+
+    public static void handleUpdateSettings(
+        ServerPlayer player,
+        String targetHiveId,
+        net.iakee.hivemind.config.HiveSettings settings
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleUpdateSettings(player, targetHiveId, settings);
+        }
     }
 
     public static String getHiveId(ServerPlayer player) {
@@ -416,7 +507,7 @@ public final class HiveMindManager {
         if (coordinator != null) {
             return coordinator.effectSync().getEffectiveReplicatedEffectFactor(entity);
         }
-        return HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
+        return clientReplicatedEffectFactorSupplier.getAsDouble();
     }
 
     public static void onEffectAddedOrUpdated(LivingEntity entity, MobEffectInstance effect, @Nullable Entity source) {

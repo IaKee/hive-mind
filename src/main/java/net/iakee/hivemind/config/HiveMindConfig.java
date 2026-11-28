@@ -1124,6 +1124,72 @@ public final class HiveMindConfig {
         );
     }
 
+    public static synchronized HiveSettings toHiveSettings() {
+        return new HiveSettings(
+            sharedKnockback,
+            sharedEnderPearl,
+            sharedPortals,
+            underwaterMuffle,
+            sharedMobSounds,
+            sharedMobSoundFilter,
+            sharedMobSoundVolume,
+            sharedCaveSounds,
+            lavaDamageMode,
+            underwaterBreathMode,
+            dotDamageMode,
+            comunism,
+            friendlyPets,
+            excludeCreativeFromDeath,
+            wipeCreativeInventoryOnDeath,
+            randomDeathLoot,
+            hungerWeight,
+            xpWeight,
+            affinity,
+            syncEffects,
+            syncAdvancements,
+            syncHotbar,
+            syncHelmet,
+            syncChestplate,
+            syncLeggings,
+            syncBoots,
+            syncMainHand,
+            syncOffHand
+        );
+    }
+
+    public static synchronized boolean applyHiveSettings(HiveSettings settings) {
+        HiveSettings clean = settings != null ? settings.sanitized() : HiveSettings.defaults();
+        sharedKnockback = clean.sharedKnockback();
+        sharedEnderPearl = clean.sharedEnderPearl();
+        sharedPortals = clean.sharedPortals();
+        underwaterMuffle = clean.underwaterMuffle();
+        sharedMobSounds = clean.sharedMobSounds();
+        sharedMobSoundFilter = clean.sharedMobSoundFilter();
+        sharedMobSoundVolume = clean.sharedMobSoundVolume();
+        sharedCaveSounds = clean.sharedCaveSounds();
+        lavaDamageMode = clean.lavaDamageMode();
+        underwaterBreathMode = clean.underwaterBreathMode();
+        dotDamageMode = clean.dotDamageMode();
+        comunism = clean.comunism();
+        friendlyPets = clean.friendlyPets();
+        excludeCreativeFromDeath = clean.excludeCreativeFromDeath();
+        wipeCreativeInventoryOnDeath = clean.wipeCreativeInventoryOnDeath();
+        randomDeathLoot = clean.randomDeathLoot();
+        hungerWeight = clean.hungerWeight();
+        xpWeight = clean.xpWeight();
+        affinity = clean.affinity();
+        syncEffects = clean.syncEffects();
+        syncAdvancements = clean.syncAdvancements();
+        syncHotbar = clean.syncHotbar();
+        syncHelmet = clean.syncHelmet();
+        syncChestplate = clean.syncChestplate();
+        syncLeggings = clean.syncLeggings();
+        syncBoots = clean.syncBoots();
+        syncMainHand = clean.syncMainHand();
+        syncOffHand = clean.syncOffHand();
+        return save();
+    }
+
     public static synchronized boolean setBooleanSettingWithTransition(
         String key,
         boolean enabled,

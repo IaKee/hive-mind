@@ -1,6 +1,6 @@
 package net.iakee.hivemind.core.service;
 
-import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveEnchantmentMenuAccess;
 import net.iakee.hivemind.core.HiveFoxAccess;
 import net.iakee.hivemind.core.HiveLivingEntityAccess;
@@ -70,7 +70,7 @@ public final class ProgressionAndSocialService {
         if (hive == null) {
             return rawPoints;
         }
-        float weight = HiveMindConfig.getXpWeight();
+        float weight = hive.effectiveSettings().xpWeight();
         int denominator = this.ctx.getHungerScaleDenominator(hiveId);
         if (hive.getXpRemainder() <= 0.0D && Float.compare(weight, 1.0F) == 0 && denominator == 1) {
             return rawPoints;
@@ -95,7 +95,7 @@ public final class ProgressionAndSocialService {
         if (hive == null) {
             return rawLevels;
         }
-        float weight = HiveMindConfig.getXpWeight();
+        float weight = hive.effectiveSettings().xpWeight();
         int denominator = this.ctx.getHungerScaleDenominator(hiveId);
         if (hive.getXpLevelRemainder() <= 0.0D && Float.compare(weight, 1.0F) == 0 && denominator == 1) {
             return rawLevels;
@@ -420,12 +420,12 @@ public final class ProgressionAndSocialService {
     }
 
     public void onAdvancementAwarded(ServerPlayer source, AdvancementHolder holder, String criterion) {
-        if (!HiveMindConfig.isSyncAdvancementsEnabled() || this.ctx.isSyncingAdvancements() || !this.ctx.isAttached(source)) {
+        if (this.ctx.isSyncingAdvancements() || !this.ctx.isAttached(source)) {
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(source.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
+        if (hive == null || !hive.effectiveSettings().syncAdvancements()) {
             return;
         }
 
@@ -446,12 +446,12 @@ public final class ProgressionAndSocialService {
     }
 
     public void onAdvancementRevoked(ServerPlayer source, AdvancementHolder holder, String criterion) {
-        if (!HiveMindConfig.isSyncAdvancementsEnabled() || this.ctx.isSyncingAdvancements() || !this.ctx.isAttached(source)) {
+        if (this.ctx.isSyncingAdvancements() || !this.ctx.isAttached(source)) {
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(source.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
+        if (hive == null || !hive.effectiveSettings().syncAdvancements()) {
             return;
         }
 
@@ -575,7 +575,7 @@ public final class ProgressionAndSocialService {
     }
 
     public boolean shouldPreventPetAttack(LivingEntity attacker, @Nullable LivingEntity target) {
-        if (!HiveMindConfig.isFriendlyPetsEnabled() || target == null) {
+        if (target == null) {
             return false;
         }
         Set<String> petHiveIds = resolvePetHiveIds(attacker);
@@ -585,14 +585,21 @@ public final class ProgressionAndSocialService {
 
         if (target instanceof ServerPlayer targetPlayer && this.ctx.isAttached(targetPlayer)) {
             String targetHiveId = this.ctx.getAttachedHiveId(targetPlayer.getUUID());
-            return targetHiveId != null && petHiveIds.contains(targetHiveId);
+            if (targetHiveId != null && petHiveIds.contains(targetHiveId)) {
+                HiveMind hive = this.ctx.data().getIfPresent(targetHiveId);
+                return hive == null || hive.effectiveSettings().friendlyPets();
+            }
+            return false;
         }
 
         if (target instanceof OwnableEntity || target instanceof Fox) {
             Set<String> targetHiveIds = resolvePetHiveIds(target);
             for (String targetHiveId : targetHiveIds) {
                 if (petHiveIds.contains(targetHiveId)) {
-                    return true;
+                    HiveMind hive = this.ctx.data().getIfPresent(targetHiveId);
+                    if (hive == null || hive.effectiveSettings().friendlyPets()) {
+                        return true;
+                    }
                 }
             }
         }

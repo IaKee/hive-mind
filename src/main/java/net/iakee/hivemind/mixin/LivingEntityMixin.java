@@ -117,6 +117,11 @@ public abstract class LivingEntityMixin implements HiveLivingEntityAccess {
         return this.hivemind$groundSleeping;
     }
 
+    @Override
+    public @Nullable Direction hivemind$getGroundSleepOrientation() {
+        return this.hivemind$groundSleepOrientation;
+    }
+
     @Inject(method = "checkBedExists", at = @At("HEAD"), cancellable = true)
     private void hivemind$allowGroundSleepWithoutBed(CallbackInfoReturnable<Boolean> cir) {
         if (this.hivemind$groundSleeping) {

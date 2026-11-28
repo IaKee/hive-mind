@@ -3,6 +3,7 @@ package net.iakee.hivemind.network;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -38,7 +39,15 @@ public final class HiveMindNetworking {
         PayloadTypeRegistry.clientboundPlay().register(HiveMindAirFeedPayload.TYPE, HiveMindAirFeedPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindGroundSleepPayload.TYPE, HiveMindGroundSleepPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindOnboardingPayload.TYPE, HiveMindOnboardingPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindStateSyncPayload.TYPE, HiveMindStateSyncPayload.STREAM_CODEC);
+
         PayloadTypeRegistry.serverboundPlay().register(HiveMindCaveSoundPayload.TYPE, HiveMindCaveSoundPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindCreateHivePayload.TYPE, HiveMindCreateHivePayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindJoinHivePayload.TYPE, HiveMindJoinHivePayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindHiveActionPayload.TYPE, HiveMindHiveActionPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateHiveMetaPayload.TYPE, HiveMindUpdateHiveMetaPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateSettingsPayload.TYPE, HiveMindUpdateSettingsPayload.STREAM_CODEC);
+
         ServerPlayNetworking.registerGlobalReceiver(
             HiveMindCaveSoundPayload.TYPE,
             (payload, context) -> context.server().execute(() -> HiveMindManager.onCaveSoundEmitted(
@@ -50,11 +59,60 @@ public final class HiveMindNetworking {
                 payload.seed()
             ))
         );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindCreateHivePayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleCreateHive(
+                context.player(),
+                payload.name(),
+                payload.privacyMode(),
+                payload.password()
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindJoinHivePayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleJoinHive(
+                context.player(),
+                payload.hiveId(),
+                payload.password()
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindHiveActionPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleHiveAction(
+                context.player(),
+                payload
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindUpdateHiveMetaPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateHiveMeta(
+                context.player(),
+                payload.hiveId(),
+                payload.privacyMode(),
+                payload.changePassword(),
+                payload.newPassword()
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindUpdateSettingsPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateSettings(
+                context.player(),
+                payload.targetHiveId(),
+                payload.settings()
+            ))
+        );
+
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            syncToPlayer(handler.player);
+            HiveMindManager.syncStateOnJoin(handler.player);
             HiveMindManager.syncUnderwaterOnJoin(handler.player);
             HiveMindManager.syncTranslucencyOnJoin(handler.player);
         });
+    }
+
+    public static void sendHiveState(ServerPlayer player, HiveMindStateSyncPayload payload) {
+        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindStateSyncPayload.TYPE)) {
+            ServerPlayNetworking.send(player, payload);
+        }
     }
 
     public static void syncTranslucencyToPlayer(ServerPlayer player, Collection<UUID> translucentIds) {
@@ -76,15 +134,24 @@ public final class HiveMindNetworking {
     }
 
     public static void syncToPlayer(ServerPlayer player) {
+        syncToPlayer(player, HiveMindManager.effectiveSettingsForPlayer(player));
+    }
+
+    public static void syncToPlayer(ServerPlayer player, HiveSettings settings) {
         if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindBondSyncPayload.TYPE)) {
-            ServerPlayNetworking.send(player, HiveMindBondSyncPayload.fromConfig());
+            ServerPlayNetworking.send(player, HiveMindBondSyncPayload.fromSettings(settings));
+        }
+    }
+
+    public static void syncUnderwaterToPlayer(ServerPlayer player, boolean enabled, boolean hiveUnderwater) {
+        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindUnderwaterSyncPayload.TYPE)) {
+            ServerPlayNetworking.send(player, HiveMindUnderwaterSyncPayload.fromState(enabled, hiveUnderwater));
         }
     }
 
     public static void syncUnderwaterToPlayer(ServerPlayer player, boolean hiveUnderwater) {
-        if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindUnderwaterSyncPayload.TYPE)) {
-            ServerPlayNetworking.send(player, HiveMindUnderwaterSyncPayload.fromState(hiveUnderwater));
-        }
+        HiveSettings settings = HiveMindManager.effectiveSettingsForPlayer(player);
+        syncUnderwaterToPlayer(player, settings.underwaterMuffle(), hiveUnderwater);
     }
 
     public static void sendGroundSleepUpdate(ServerPlayer sleeper, boolean groundSleeping, Direction orientation) {
@@ -93,6 +160,21 @@ public final class HiveMindNetworking {
             if (viewer.connection != null && ServerPlayNetworking.canSend(viewer, HiveMindGroundSleepPayload.TYPE)) {
                 ServerPlayNetworking.send(viewer, payload);
             }
+        }
+    }
+
+    public static void sendGroundSleepUpdateToViewer(
+        ServerPlayer viewer,
+        ServerPlayer sleeper,
+        boolean groundSleeping,
+        Direction orientation
+    ) {
+        HiveMindGroundSleepPayload payload = new HiveMindGroundSleepPayload(sleeper.getId(), groundSleeping, orientation);
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(viewer, payload);
+        }
+        if (viewer.connection != null && ServerPlayNetworking.canSend(viewer, HiveMindGroundSleepPayload.TYPE)) {
+            ServerPlayNetworking.send(viewer, payload);
         }
     }
 

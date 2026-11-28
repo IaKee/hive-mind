@@ -1,6 +1,7 @@
 package net.iakee.hivemind.core.service;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveLivingEntityAccess;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.network.DamageIconType;
@@ -38,12 +39,22 @@ public final class VitalsAndDamageService {
         this.ctx = ctx;
     }
 
+    private HiveSettings settingsFor(ServerPlayer player) {
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+    }
+
+    private HiveSettings settingsForHive(String hiveId) {
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+    }
+
     public float scaleFoodExhaustion(ServerPlayer player, float rawAmount) {
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         if (hiveId == null) {
             return rawAmount;
         }
-        float weight = HiveMindConfig.getHungerWeight();
+        float weight = settingsForHive(hiveId).hungerWeight();
         if (this.ctx.isApplyingUnscaledHungerEffect()) {
             return weight * rawAmount;
         }
@@ -101,14 +112,14 @@ public final class VitalsAndDamageService {
         if (player.isDeadOrDying()) {
             return false;
         }
-        if (HiveMindConfig.isFullAffinity()) {
+        if (settingsFor(player).isFullAffinity()) {
             return isPrimaryPeacefulRegenMember(player);
         }
         return true;
     }
 
     public boolean beginPeacefulRegenTick(ServerPlayer player) {
-        if (HiveMindConfig.isFullAffinity() || !this.ctx.isAttached(player) || this.ctx.isSuppressAffinityVitalsCascade()) {
+        if (!this.ctx.isAttached(player) || settingsFor(player).isFullAffinity() || this.ctx.isSuppressAffinityVitalsCascade()) {
             return false;
         }
         this.ctx.setSuppressAffinityVitalsCascade(true);
@@ -136,14 +147,14 @@ public final class VitalsAndDamageService {
             || source.is(DamageTypes.SULFUR_CUBE_HOT);
     }
 
-    private HiveMind.@Nullable HazardCapCategory resolveCappedHazardCategory(DamageSource source) {
+    private HiveMind.@Nullable HazardCapCategory resolveCappedHazardCategory(HiveSettings settings, DamageSource source) {
         if (source.is(DamageTypes.LAVA)) {
-            return HiveMindConfig.isLavaDamageCapped1x() ? HiveMind.HazardCapCategory.LAVA : null;
+            return settings.isLavaDamageCapped1x() ? HiveMind.HazardCapCategory.LAVA : null;
         }
         if (source.is(DamageTypes.DROWN)) {
-            return HiveMindConfig.isUnderwaterBreathCapped1x() ? HiveMind.HazardCapCategory.DROWN : null;
+            return settings.isUnderwaterBreathCapped1x() ? HiveMind.HazardCapCategory.DROWN : null;
         }
-        if (!HiveMindConfig.isDotDamageCapped1x()) {
+        if (!settings.isDotDamageCapped1x()) {
             return null;
         }
         if (isSharedEnvFireSource(source)) {
@@ -181,24 +192,27 @@ public final class VitalsAndDamageService {
     public boolean shouldSuppressDuplicateHazardHurt(LivingEntity entity, DamageSource source, float damage) {
         if (this.ctx.isCascadingDeath()
             || this.ctx.isSyncingAffinityDamage()
-            || HiveMindConfig.getAffinityPercent() <= 0
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)) {
-            return false;
-        }
-        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(source);
-        if (category == null) {
             return false;
         }
         HiveMind hive = this.ctx.getHiveForPlayer(player);
         if (hive == null) {
             return false;
         }
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.affinity() <= 0) {
+            return false;
+        }
+        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(settings, source);
+        if (category == null) {
+            return false;
+        }
         HiveMind.HazardWindowState window = hive.getHazardWindowIfPresent(category);
         if (window == null || !isHazardWindowActive(window, this.ctx.server().overworld().getGameTime())) {
             return false;
         }
-        if (HiveMindConfig.isFullAffinity()) {
+        if (settings.isFullAffinity()) {
             return damage <= window.getMaxPreCooldownDamage();
         }
         if (!player.getUUID().equals(window.getPrimarySourcePlayer())) {
@@ -211,24 +225,27 @@ public final class VitalsAndDamageService {
     public float adjustHazardDamage(LivingEntity entity, DamageSource source, float damage) {
         if (this.ctx.isCascadingDeath()
             || this.ctx.isSyncingAffinityDamage()
-            || HiveMindConfig.getAffinityPercent() <= 0
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)) {
-            return damage;
-        }
-        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(source);
-        if (category == null) {
             return damage;
         }
         HiveMind hive = this.ctx.getHiveForPlayer(player);
         if (hive == null) {
             return damage;
         }
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.affinity() <= 0) {
+            return damage;
+        }
+        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(settings, source);
+        if (category == null) {
+            return damage;
+        }
         HiveMind.HazardWindowState window = hive.getHazardWindowIfPresent(category);
         if (window == null || !isHazardWindowActive(window, this.ctx.server().overworld().getGameTime())) {
             return damage;
         }
-        if (HiveMindConfig.isFullAffinity()) {
+        if (settings.isFullAffinity()) {
             if (damage > window.getMaxPreCooldownDamage()) {
                 return damage - window.getMaxPreCooldownDamage();
             }
@@ -246,23 +263,26 @@ public final class VitalsAndDamageService {
     public void recordHazardHurtIfApplicable(LivingEntity entity, DamageSource source, float preCooldownDamage) {
         if (this.ctx.isCascadingDeath()
             || this.ctx.isSyncingAffinityDamage()
-            || HiveMindConfig.getAffinityPercent() <= 0
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)) {
-            return;
-        }
-        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(source);
-        if (category == null) {
             return;
         }
         HiveMind hive = this.ctx.getHiveForPlayer(player);
         if (hive == null) {
             return;
         }
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.affinity() <= 0) {
+            return;
+        }
+        HiveMind.HazardCapCategory category = resolveCappedHazardCategory(settings, source);
+        if (category == null) {
+            return;
+        }
         long gameTime = this.ctx.server().overworld().getGameTime();
         HiveMind.HazardWindowState window = hive.getOrCreateHazardWindow(category);
         if (isHazardWindowActive(window, gameTime)) {
-            if (HiveMindConfig.isFullAffinity() || player.getUUID().equals(window.getPrimarySourcePlayer())) {
+            if (settings.isFullAffinity() || player.getUUID().equals(window.getPrimarySourcePlayer())) {
                 window.updateMaxPreCooldownDamage(preCooldownDamage);
             }
         } else {
@@ -274,7 +294,6 @@ public final class VitalsAndDamageService {
         if (this.ctx.isSyncingHealth()
             || this.ctx.isSyncingAffinityDamage()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)) {
             return;
@@ -286,7 +305,7 @@ public final class VitalsAndDamageService {
 
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null || Float.compare(hive.getHealth(), newHealth) == 0) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity() || Float.compare(hive.getHealth(), newHealth) == 0) {
             return;
         }
 
@@ -310,7 +329,6 @@ public final class VitalsAndDamageService {
         if (this.ctx.isSyncingHealth()
             || this.ctx.isSyncingAffinityDamage()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer player)
             || !this.ctx.isAttached(player)
             || player.isDeadOrDying()) {
@@ -318,7 +336,7 @@ public final class VitalsAndDamageService {
         }
         String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
-        if (hive == null) {
+        if (hive == null || !hive.effectiveSettings().isFullAffinity()) {
             return;
         }
 
@@ -348,19 +366,10 @@ public final class VitalsAndDamageService {
             || this.ctx.isSyncingAffinityDamage()
             || this.ctx.isSuppressAffinityVitalsCascade()
             || this.ctx.isCascadingDeath()
-            || HiveMindConfig.isFullAffinity()
             || healedAmount <= 0.0F
             || !(entity instanceof ServerPlayer source)
             || !this.ctx.isAttached(source)
             || source.isDeadOrDying()) {
-            return;
-        }
-        double factor = HiveMindConfig.getAffinityFactorDouble();
-        if (factor <= 0.0D) {
-            return;
-        }
-        double sharedHeal = (double) healedAmount * factor;
-        if (sharedHeal <= 0.0D) {
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(source.getUUID());
@@ -368,7 +377,15 @@ public final class VitalsAndDamageService {
             return;
         }
         HiveMind hive = this.ctx.data().getIfPresent(hiveId);
-        if (hive == null) {
+        if (hive == null || hive.effectiveSettings().isFullAffinity()) {
+            return;
+        }
+        double factor = hive.effectiveSettings().affinityFactorDouble();
+        if (factor <= 0.0D) {
+            return;
+        }
+        double sharedHeal = (double) healedAmount * factor;
+        if (sharedHeal <= 0.0D) {
             return;
         }
 
@@ -414,7 +431,6 @@ public final class VitalsAndDamageService {
         if (this.ctx.isCascadingDeath()
             || this.ctx.isSyncingAffinityDamage()
             || this.ctx.isSuppressAffinityVitalsCascade()
-            || !HiveMindConfig.isFullAffinity()
             || !(entity instanceof ServerPlayer victim)
             || !this.ctx.isAttached(victim)) {
             return;
@@ -424,7 +440,7 @@ public final class VitalsAndDamageService {
         }
 
         String hiveId = this.ctx.getAttachedHiveId(victim.getUUID());
-        if (hiveId == null) {
+        if (hiveId == null || !settingsForHive(hiveId).isFullAffinity()) {
             return;
         }
 
@@ -461,34 +477,35 @@ public final class VitalsAndDamageService {
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(victim.getUUID());
-        if (hiveId != null) {
-            DamageIconType iconType = DamageIconType.fromDamageSource(source);
-            String victimName = victim.getGameProfile().name();
-            for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
-                HiveMindNetworking.sendDamageFeed(member, victimName, iconType, damageTaken);
-            }
+        if (hiveId == null) {
+            return;
         }
-        if (HiveMindConfig.isFullAffinity()) {
+        DamageIconType iconType = DamageIconType.fromDamageSource(source);
+        String victimName = victim.getGameProfile().name();
+        for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
+            HiveMindNetworking.sendDamageFeed(member, victimName, iconType, damageTaken);
+        }
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        if (hive == null) {
+            return;
+        }
+        HiveSettings settings = hive.effectiveSettings();
+        if (settings.isFullAffinity()) {
             return;
         }
         if (source.is(DamageTypes.GENERIC_KILL) && damageTaken >= 10000.0F) {
             return;
         }
-        double factor = HiveMindConfig.getAffinityFactorDouble();
+        double factor = settings.affinityFactorDouble();
         if (factor <= 0.0D) {
             return;
         }
         double sharedDamage = (double) damageTaken * factor;
-        if (sharedDamage <= 0.0D || hiveId == null) {
+        if (sharedDamage <= 0.0D) {
             return;
         }
 
-        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
-        if (hive == null) {
-            return;
-        }
-
-        HiveMind.HazardCapCategory cappedCategory = resolveCappedHazardCategory(source);
+        HiveMind.HazardCapCategory cappedCategory = resolveCappedHazardCategory(settings, source);
         HiveMind.HazardWindowState hazardWindow = null;
         if (cappedCategory != null) {
             long gameTime = this.ctx.server().overworld().getGameTime();
@@ -606,7 +623,6 @@ public final class VitalsAndDamageService {
     ) {
         if (this.ctx.isSyncingKnockback()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isSharedKnockbackEnabled()
             || !(entity instanceof ServerPlayer victim)
             || !this.ctx.isAttached(victim)
             || victim.isDeadOrDying()) {
@@ -620,6 +636,10 @@ public final class VitalsAndDamageService {
         if (hiveId == null) {
             return;
         }
+        HiveSettings settings = settingsForHive(hiveId);
+        if (!settings.sharedKnockback()) {
+            return;
+        }
 
         ServerPlayer attacker = null;
         if (source != null && source.getEntity() instanceof ServerPlayer sourcePlayer
@@ -629,7 +649,7 @@ public final class VitalsAndDamageService {
             attacker = sourcePlayer;
         }
 
-        float factor = HiveMindConfig.getAffinityFactor();
+        float factor = settings.affinityFactor();
         if (factor <= 0.0F) {
             return;
         }
@@ -656,7 +676,6 @@ public final class VitalsAndDamageService {
     public void onExplosionKnockback(ServerLevel level, Map<Player, Vec3> hitPlayers) {
         if (this.ctx.isSyncingKnockback()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isSharedKnockbackEnabled()
             || hitPlayers.isEmpty()) {
             return;
         }
@@ -679,14 +698,17 @@ public final class VitalsAndDamageService {
             return;
         }
 
-        float factor = HiveMindConfig.getAffinityFactor();
-        if (factor <= 0.0F) {
-            return;
-        }
-
         this.ctx.setSyncingKnockback(true);
         try {
             for (Map.Entry<String, Vec3> entry : hiveKnockbacks.entrySet()) {
+                HiveSettings settings = settingsForHive(entry.getKey());
+                if (!settings.sharedKnockback()) {
+                    continue;
+                }
+                float factor = settings.affinityFactor();
+                if (factor <= 0.0F) {
+                    continue;
+                }
                 Vec3 knockback = entry.getValue().scale(factor);
                 for (ServerPlayer other : this.ctx.getAliveMembers(entry.getKey())) {
                     if (hitPlayers.containsKey(other) || other.isSpectator() || other.isCreative()) {

@@ -2,6 +2,7 @@ package net.iakee.hivemind.network;
 
 import net.iakee.hivemind.HiveMindMod;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -31,11 +32,16 @@ public record HiveMindBondSyncPayload(int hungerPercent, int effectsPercent, int
         output.writeVarInt(Math.max(0, this.damagePercent));
     }
 
-    public static HiveMindBondSyncPayload fromConfig() {
-        int hunger = Math.max(0, Math.round(HiveMindConfig.getHungerWeight() * 100.0F));
-        int affinity = Math.max(HiveMindConfig.MIN_AFFINITY, Math.min(HiveMindConfig.MAX_AFFINITY, HiveMindConfig.getAffinityPercent()));
-        int effects = HiveMindConfig.isSyncEffectsEnabled() ? affinity : 0;
+    public static HiveMindBondSyncPayload fromSettings(HiveSettings settings) {
+        HiveSettings safe = settings != null ? settings : HiveSettings.defaults();
+        int hunger = Math.max(0, Math.round(safe.hungerWeight() * 100.0F));
+        int affinity = Math.max(HiveMindConfig.MIN_AFFINITY, Math.min(HiveMindConfig.MAX_AFFINITY, safe.affinity()));
+        int effects = safe.syncEffects() ? affinity : 0;
         return new HiveMindBondSyncPayload(hunger, effects, affinity);
+    }
+
+    public static HiveMindBondSyncPayload fromConfig() {
+        return fromSettings(HiveMindConfig.toHiveSettings());
     }
 
     @Override

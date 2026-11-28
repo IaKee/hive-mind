@@ -1,6 +1,7 @@
 package net.iakee.hivemind;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -35,6 +36,9 @@ public class HiveMindMod implements ModInitializer {
         ServerPlayerEvents.JOIN.register(HiveMindManager::onPlayerJoin);
         ServerPlayerEvents.LEAVE.register(HiveMindManager::onPlayerLeave);
         ServerPlayerEvents.AFTER_RESPAWN.register(HiveMindManager::onPlayerAfterRespawn);
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
+            HiveMindManager.onPlayerChangedWorld(player)
+        );
 
         ServerLivingEntityEvents.AFTER_DAMAGE.register(HiveMindManager::onAfterDamage);
         ServerLivingEntityEvents.AFTER_DEATH.register(HiveMindManager::onPlayerDeath);

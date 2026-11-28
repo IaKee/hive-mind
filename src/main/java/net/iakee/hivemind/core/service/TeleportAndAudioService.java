@@ -1,7 +1,8 @@
 package net.iakee.hivemind.core.service;
 
-import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveEntityPortalAccess;
+import net.iakee.hivemind.core.HiveMind;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -38,13 +39,22 @@ public final class TeleportAndAudioService {
         this.ctx = ctx;
     }
 
+    private @Nullable HiveSettings settingsFor(ServerPlayer player) {
+        String hiveId = this.ctx.getAttachedHiveId(player.getUUID());
+        HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
+        return hive != null ? hive.effectiveSettings() : null;
+    }
+
     public void onEnderPearlTeleport(ServerPlayer source, ServerLevel targetLevel, Vec3 targetPos) {
         if (this.ctx.isSyncingGroupTeleport()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isSharedEnderPearlEnabled()
             || !this.ctx.isAttached(source)
             || source.isDeadOrDying()
             || source.isSpectator()) {
+            return;
+        }
+        HiveSettings settings = settingsFor(source);
+        if (settings == null || !settings.sharedEnderPearl()) {
             return;
         }
         teleportHiveMembersTogether(source, targetLevel, targetPos, false, TeleportTransition.DO_NOTHING);
@@ -53,10 +63,13 @@ public final class TeleportAndAudioService {
     public void onPortalTeleport(ServerPlayer source, TeleportTransition sourceTransition) {
         if (this.ctx.isSyncingGroupTeleport()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isSharedPortalsEnabled()
             || !this.ctx.isAttached(source)
             || source.isDeadOrDying()
             || source.isSpectator()) {
+            return;
+        }
+        HiveSettings settings = settingsFor(source);
+        if (settings == null || !settings.sharedPortals()) {
             return;
         }
         ServerLevel targetLevel = source.level();
@@ -69,10 +82,13 @@ public final class TeleportAndAudioService {
     public void onEndCreditsPortalTriggered(ServerPlayer source) {
         if (this.ctx.isSyncingGroupTeleport()
             || this.ctx.isCascadingDeath()
-            || !HiveMindConfig.isSharedPortalsEnabled()
             || !this.ctx.isAttached(source)
             || source.isDeadOrDying()
             || source.isSpectator()) {
+            return;
+        }
+        HiveSettings settings = settingsFor(source);
+        if (settings == null || !settings.sharedPortals()) {
             return;
         }
         String hiveId = this.ctx.getAttachedHiveId(source.getUUID());
@@ -191,20 +207,7 @@ public final class TeleportAndAudioService {
         float pitch,
         long seed
     ) {
-        if (!HiveMindConfig.isSharedMobSoundsEnabled()
-            || !HiveMindConfig.getSharedMobSoundFilter().matches(source)
-            || volume <= 0.0F) {
-            return;
-        }
-        float volumeFactor = HiveMindConfig.getSharedMobSoundVolumeFactor();
-        if (volumeFactor <= 0.0F) {
-            return;
-        }
-        float affinityFactor = HiveMindConfig.getAffinityFactor();
-        if (affinityFactor <= 0.0F) {
-            return;
-        }
-        if (this.ctx.getActiveHiveIds().isEmpty()) {
+        if (volume <= 0.0F || this.ctx.getActiveHiveIds().isEmpty()) {
             return;
         }
 
@@ -216,14 +219,24 @@ public final class TeleportAndAudioService {
 
         float range = sound.value().getRange(volume);
         double rangeSq = (double) range * (double) range;
-        float configuredVolume = volume * volumeFactor;
-        float replicatedVolume = configuredVolume * affinityFactor;
-        if (replicatedVolume <= 0.0F) {
-            return;
-        }
-        float replicatedRange = sound.value().getRange(replicatedVolume);
 
         for (String hiveId : this.ctx.getActiveHiveIds()) {
+            HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+            if (hive == null) {
+                continue;
+            }
+            HiveSettings settings = hive.effectiveSettings();
+            if (!settings.sharedMobSounds() || !settings.sharedMobSoundFilter().matches(source)) {
+                continue;
+            }
+            float volumeFactor = settings.sharedMobSoundVolumeFactor();
+            float affinityFactor = settings.affinityFactor();
+            float replicatedVolume = volume * volumeFactor * affinityFactor;
+            if (replicatedVolume <= 0.0F) {
+                continue;
+            }
+            float replicatedRange = sound.value().getRange(replicatedVolume);
+
             List<ServerPlayer> members = this.ctx.getOnlineMembers(hiveId);
             int groupSize = members.size();
             if (groupSize <= 1) {
@@ -382,11 +395,14 @@ public final class TeleportAndAudioService {
         double offsetZ,
         long seed
     ) {
-        if (!HiveMindConfig.isSharedCaveSoundsEnabled()
-            || !this.ctx.isAttached(source)
+        if (!this.ctx.isAttached(source)
             || source.isRemoved()
             || source.isDeadOrDying()
             || source.isSpectator()) {
+            return;
+        }
+        HiveSettings settings = settingsFor(source);
+        if (settings == null || !settings.sharedCaveSounds()) {
             return;
         }
         if (!isAllowedCaveMoodSound(source, soundId)) {

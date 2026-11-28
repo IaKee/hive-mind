@@ -6,7 +6,6 @@ import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
@@ -40,17 +39,12 @@ public abstract class OptionsScreenMixin extends Screen {
         if (this.minecraft == null) {
             return;
         }
-        boolean canEdit = this.minecraft.level == null || this.minecraft.getSingleplayerServer() != null;
         Button button = Button.builder(
                 Component.translatable("hivemind.options.button"),
                 btn -> this.minecraft.gui.setScreen(new HiveMindSettingsScreen(this, this.options))
             )
             .width(308)
             .build();
-        if (!canEdit) {
-            button.active = false;
-            button.setTooltip(Tooltip.create(Component.translatable("hivemind.options.host_only_tooltip")));
-        }
         helper.addChild(button, 2);
     }
 }

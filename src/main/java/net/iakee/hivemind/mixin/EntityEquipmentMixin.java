@@ -1,6 +1,6 @@
 package net.iakee.hivemind.mixin;
 
-import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveEquipmentAccess;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
@@ -22,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.EnumMap;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 @Mixin(EntityEquipment.class)
 public class EntityEquipmentMixin implements HiveEquipmentAccess {
@@ -36,6 +37,9 @@ public class EntityEquipmentMixin implements HiveEquipmentAccess {
     @Unique
     private @Nullable EnumMap<EquipmentSlot, ItemStack> hivemind$personalItems;
 
+    @Unique
+    private @Nullable Supplier<HiveSettings> hivemind$settingsSupplier;
+
     @Override
     public EnumMap<EquipmentSlot, ItemStack> hivemind$getEquipmentItems() {
         return this.items;
@@ -49,15 +53,17 @@ public class EntityEquipmentMixin implements HiveEquipmentAccess {
     @Override
     public void hivemind$setRoutedMaps(
         @Nullable EnumMap<EquipmentSlot, ItemStack> hiveItems,
-        @Nullable EnumMap<EquipmentSlot, ItemStack> personalItems
+        @Nullable EnumMap<EquipmentSlot, ItemStack> personalItems,
+        @Nullable Supplier<HiveSettings> settingsSupplier
     ) {
         this.hivemind$hiveItems = hiveItems;
         this.hivemind$personalItems = personalItems;
+        this.hivemind$settingsSupplier = settingsSupplier;
     }
 
     @Unique
     private boolean hivemind$isRouted() {
-        return this.hivemind$hiveItems != null && this.hivemind$personalItems != null;
+        return this.hivemind$hiveItems != null && this.hivemind$personalItems != null && this.hivemind$settingsSupplier != null;
     }
 
     @Unique
@@ -72,7 +78,9 @@ public class EntityEquipmentMixin implements HiveEquipmentAccess {
 
     @Unique
     private EnumMap<EquipmentSlot, ItemStack> hivemind$mapFor(EquipmentSlot slot) {
-        return HiveMindConfig.isEquipmentSlotSynced(slot) ? this.hivemind$hiveItems : this.hivemind$personalItems;
+        return this.hivemind$settingsSupplier.get().isEquipmentSlotSynced(slot)
+            ? this.hivemind$hiveItems
+            : this.hivemind$personalItems;
     }
 
     @Inject(method = "get", at = @At("HEAD"), cancellable = true)

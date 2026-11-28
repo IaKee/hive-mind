@@ -1,6 +1,7 @@
 package net.iakee.hivemind.core.service;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveLivingEntityAccess;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
@@ -51,12 +52,28 @@ public final class InventoryAndAmmoService {
         if (prevState.equals(nextState)) {
             return;
         }
-
-        MinecraftServer server = this.ctx.server();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!this.ctx.isAttached(player)) {
+        HiveMindData data = this.ctx.data();
+        for (HiveMind hive : data.getAll()) {
+            if (hive.isCustomSettings()) {
                 continue;
             }
+            prepareSlotSyncTransitionForHive(hive, initiator, hive.getLastAppliedSlotSync(), nextState);
+        }
+        this.ctx.setLastAppliedSlotSync(nextState);
+    }
+
+    public void prepareSlotSyncTransitionForHive(
+        HiveMind hive,
+        @Nullable ServerPlayer initiator,
+        HiveMindConfig.SlotSyncState prevState,
+        HiveMindConfig.SlotSyncState nextState
+    ) {
+        if (prevState.equals(nextState)) {
+            return;
+        }
+
+        String hiveId = hive.getId();
+        for (ServerPlayer player : this.ctx.getOnlineMembers(hiveId)) {
             if (player.isUsingItem()) {
                 InteractionHand usedHand = player.getUsedItemHand();
                 boolean handSyncChanged;
@@ -95,36 +112,34 @@ public final class InventoryAndAmmoService {
 
         if (!unsyncingHotbarSlots.isEmpty() || !unsyncingEquipSlots.isEmpty()) {
             HiveMindData data = this.ctx.data();
-            for (HiveMind hive : data.getAll()) {
-                List<ItemStack> toDrop = new ArrayList<>();
-                for (int slot : unsyncingHotbarSlots) {
-                    ItemStack stack = hive.getItems().get(slot);
-                    if (!stack.isEmpty()) {
-                        toDrop.add(stack.copy());
-                        hive.getItems().set(slot, ItemStack.EMPTY);
-                    }
+            List<ItemStack> toDrop = new ArrayList<>();
+            for (int slot : unsyncingHotbarSlots) {
+                ItemStack stack = hive.getItems().get(slot);
+                if (!stack.isEmpty()) {
+                    toDrop.add(stack.copy());
+                    hive.getItems().set(slot, ItemStack.EMPTY);
                 }
-                for (EquipmentSlot equipSlot : unsyncingEquipSlots) {
-                    ItemStack stack = hive.getEquipmentMap().remove(equipSlot);
-                    if (stack != null && !stack.isEmpty()) {
-                        toDrop.add(stack.copy());
-                    }
+            }
+            for (EquipmentSlot equipSlot : unsyncingEquipSlots) {
+                ItemStack stack = hive.getEquipmentMap().remove(equipSlot);
+                if (stack != null && !stack.isEmpty()) {
+                    toDrop.add(stack.copy());
                 }
-                if (!toDrop.isEmpty()) {
-                    data.setDirty();
-                    ServerPlayer dropTarget = resolveSlotSyncDropTarget(hive.getId(), initiator);
-                    for (ItemStack stack : toDrop) {
-                        if (dropTarget != null) {
-                            dropTarget.drop(stack, false, Prediction.SERVER_ONLY);
-                        } else {
-                            hive.addPendingSyncDrop(stack);
-                        }
+            }
+            if (!toDrop.isEmpty()) {
+                data.setDirty();
+                ServerPlayer dropTarget = resolveSlotSyncDropTarget(hiveId, initiator);
+                for (ItemStack stack : toDrop) {
+                    if (dropTarget != null) {
+                        dropTarget.drop(stack, false, Prediction.SERVER_ONLY);
+                    } else {
+                        hive.addPendingSyncDrop(stack);
                     }
                 }
             }
         }
 
-        this.ctx.setLastAppliedSlotSync(nextState);
+        hive.setLastAppliedSlotSync(nextState);
     }
 
     private @Nullable ServerPlayer resolveSlotSyncDropTarget(String hiveId, @Nullable ServerPlayer initiator) {
@@ -542,20 +557,22 @@ public final class InventoryAndAmmoService {
             : Inventory.NOT_FOUND_INDEX;
     }
 
-    private static boolean isProtectedSharedHandSlot(ServerPlayer player, int inventorySlot) {
+    private boolean isProtectedSharedHandSlot(ServerPlayer player, int inventorySlot) {
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
         boolean mining = ((HiveServerPlayerGameModeAccess) player.gameMode).hivemind$isDestroyingOrDelayedBlock();
         int selectedSlot = player.getInventory().getSelectedSlot();
-        if (mining && inventorySlot == selectedSlot && HiveMindConfig.isHotbarSlotSynced(inventorySlot)) {
+        if (mining && inventorySlot == selectedSlot && settings.isHotbarSlotSynced(inventorySlot)) {
             return true;
         }
         if (!player.isUsingItem()) {
             return false;
         }
         if (player.getUsedItemHand() == InteractionHand.MAIN_HAND) {
-            return inventorySlot == selectedSlot && HiveMindConfig.isHotbarSlotSynced(inventorySlot);
+            return inventorySlot == selectedSlot && settings.isHotbarSlotSynced(inventorySlot);
         }
         return inventorySlot == Inventory.SLOT_OFFHAND
-            && HiveMindConfig.isEquipmentSlotSynced(EquipmentSlot.OFFHAND);
+            && settings.isEquipmentSlotSynced(EquipmentSlot.OFFHAND);
     }
 
     private static boolean isAuthoritativelyUsable(ItemStack stack) {

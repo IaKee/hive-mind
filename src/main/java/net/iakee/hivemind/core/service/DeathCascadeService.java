@@ -1,6 +1,7 @@
 package net.iakee.hivemind.core.service;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveLivingEntityAccess;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindLang;
@@ -85,14 +86,20 @@ public final class DeathCascadeService {
         this.ctx = ctx;
     }
 
+    private HiveSettings settingsFor(ServerPlayer player) {
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+    }
+
     public void onBeforePlayerDie(ServerPlayer player, DamageSource source) {
         this.ctx.dyingDamageSources().put(player.getUUID(), source);
         if (!this.ctx.isAttached(player)) {
             return;
         }
+        HiveSettings settings = settingsFor(player);
         if (this.ctx.isCascadingDeath()) {
             this.ctx.inventoryAndAmmo().releaseAmmoReservation(player, null);
-            if (HiveMindConfig.isRandomDeathLootEnabled()
+            if (settings.randomDeathLoot()
                 && !player.isSpectator()
                 && this.ctx.deadScreenPlayers().add(player.getUUID())) {
                 player.level().getChunkSource().chunkMap.move(player);
@@ -120,7 +127,8 @@ public final class DeathCascadeService {
     }
 
     private void hideDroppedEntitiesForDyingHive(ServerPlayer victim) {
-        if (!HiveMindConfig.isRandomDeathLootEnabled() || !HiveMindConfig.isFullAffinity() || victim.isSpectator()) {
+        HiveSettings settings = settingsFor(victim);
+        if (!settings.randomDeathLoot() || !settings.isFullAffinity() || victim.isSpectator()) {
             return;
         }
         if (this.ctx.deadScreenPlayers().add(victim.getUUID())) {
@@ -134,7 +142,7 @@ public final class DeathCascadeService {
             if (member == victim || member.isDeadOrDying() || member.isSpectator()) {
                 continue;
             }
-            if (member.isCreative() && HiveMindConfig.isExcludeCreativeFromDeathEnabled()) {
+            if (member.isCreative() && settings.excludeCreativeFromDeath()) {
                 continue;
             }
             if (this.ctx.deadScreenPlayers().add(member.getUUID())) {
@@ -144,21 +152,22 @@ public final class DeathCascadeService {
     }
 
     public boolean shouldHideDroppedEntityFromPlayer(Entity entity, ServerPlayer player) {
-        if (!HiveMindConfig.isRandomDeathLootEnabled()) {
-            return false;
-        }
         if (!(entity instanceof ItemEntity) && !(entity instanceof ExperienceOrb)) {
             return false;
         }
         if (!this.ctx.isAttached(player)) {
             return false;
         }
+        if (!settingsFor(player).randomDeathLoot()) {
+            return false;
+        }
         return player.isDeadOrDying() || this.ctx.deadScreenPlayers().contains(player.getUUID());
     }
 
     private @Nullable ServerPlayer selectDeathLootTarget(ServerPlayer victim) {
-        if (!HiveMindConfig.isRandomDeathLootEnabled()
-            || !HiveMindConfig.isFullAffinity()
+        HiveSettings settings = settingsFor(victim);
+        if (!settings.randomDeathLoot()
+            || !settings.isFullAffinity()
             || victim.isSpectator()) {
             return null;
         }
@@ -175,7 +184,7 @@ public final class DeathCascadeService {
             if (member == victim || member.isDeadOrDying() || member.isSpectator()) {
                 continue;
             }
-            if (member.isCreative() && HiveMindConfig.isExcludeCreativeFromDeathEnabled()) {
+            if (member.isCreative() && settings.excludeCreativeFromDeath()) {
                 continue;
             }
             candidates.add(member);
@@ -236,7 +245,8 @@ public final class DeathCascadeService {
         if (this.ctx.isCascadingDeath() || !(player instanceof ServerPlayer victim) || !this.ctx.isAttached(victim)) {
             return false;
         }
-        if (!HiveMindConfig.isExcludeCreativeFromDeathEnabled() || HiveMindConfig.isWipeCreativeInventoryOnDeathEnabled()) {
+        HiveSettings settings = settingsFor(victim);
+        if (!settings.excludeCreativeFromDeath() || settings.wipeCreativeInventoryOnDeath()) {
             return false;
         }
         String hiveId = this.ctx.getAttachedHiveId(victim.getUUID());
@@ -275,14 +285,15 @@ public final class DeathCascadeService {
         if (hiveId == null) {
             return null;
         }
+        HiveSettings settings = settingsFor(victim);
 
         List<Component> names = new ArrayList<>();
-        if (HiveMindConfig.isFullAffinity()) {
+        if (settings.isFullAffinity()) {
             for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
                 if (member == victim
                     || (!member.isDeadOrDying()
                         && !member.isSpectator()
-                        && !(member.isCreative() && HiveMindConfig.isExcludeCreativeFromDeathEnabled()))) {
+                        && !(member.isCreative() && settings.excludeCreativeFromDeath()))) {
                     names.add(member.getDisplayName());
                 }
             }
@@ -291,7 +302,7 @@ public final class DeathCascadeService {
             names.add(victim.getDisplayName());
         }
 
-        String prefix = HiveMindConfig.isComunismEnabled() ? "death.hivemind.comunism." : "death.hivemind.starve.";
+        String prefix = settings.comunism() ? "death.hivemind.comunism." : "death.hivemind.starve.";
         Component secondaryName = (secondary != null && secondary != victim) ? secondary.getDisplayName() : null;
         Component result;
         if (names.size() == 1) {
@@ -306,7 +317,7 @@ public final class DeathCascadeService {
         }
 
         this.ctx.lastHiveDeathMessages().put(victim.getUUID(), result);
-        this.ctx.capturedDeathContexts().put(victim.getUUID(), new HiveMindContexts.CapturedDeathContext(result, secondary, HiveMindConfig.isFullAffinity()));
+        this.ctx.capturedDeathContexts().put(victim.getUUID(), new HiveMindContexts.CapturedDeathContext(result, secondary, settings.isFullAffinity()));
         return result;
     }
 
@@ -403,7 +414,7 @@ public final class DeathCascadeService {
             if (captured != null && captured.collectiveStarve()) {
                 return captured.deathMessage();
             }
-            String prefix = HiveMindConfig.isComunismEnabled() ? "death.hivemind.comunism." : "death.hivemind.starve.";
+            String prefix = settingsFor(victim).comunism() ? "death.hivemind.comunism." : "death.hivemind.starve.";
             Component joined = formatPlayerNameList(List.of(otherName, victimName));
             return secondaryName != null
                 ? HiveMindLang.translatable(prefix + "group.player", joined, secondaryName)
@@ -432,8 +443,9 @@ public final class DeathCascadeService {
         boolean preserveForCreative = !keepInventory && shouldSuppressDeathInventoryDrop(victim);
         String hiveId = this.ctx.getAttachedHiveId(victim.getUUID());
         HiveMind hive = hiveId != null ? this.ctx.data().getIfPresent(hiveId) : null;
+        HiveSettings settings = hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
 
-        if (!HiveMindConfig.isFullAffinity()) {
+        if (!settings.isFullAffinity()) {
             this.ctx.pendingDamageSources().remove(victim.getUUID());
             if (hive != null) {
                 hive.clearPlayerRemainders(victim.getUUID());
@@ -488,8 +500,8 @@ public final class DeathCascadeService {
                 if (other == victim || other.isDeadOrDying() || other.isSpectator()) {
                     continue;
                 }
-                if (other.isCreative() && HiveMindConfig.isExcludeCreativeFromDeathEnabled()) {
-                    if (!keepInventory && HiveMindConfig.isWipeCreativeInventoryOnDeathEnabled()) {
+                if (other.isCreative() && settings.excludeCreativeFromDeath()) {
+                    if (!keepInventory && settings.wipeCreativeInventoryOnDeath()) {
                         other.experienceLevel = 0;
                         other.totalExperience = 0;
                         other.experienceProgress = 0.0F;
@@ -551,13 +563,11 @@ public final class DeathCascadeService {
         if (hiveId == null) {
             return;
         }
-        if (!HiveMindConfig.isFullAffinity()) {
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        if (hive != null && !hive.effectiveSettings().isFullAffinity()) {
             this.ctx.pendingDamageSources().remove(player.getUUID());
-            HiveMind hive = this.ctx.data().getIfPresent(hiveId);
-            if (hive != null) {
-                hive.clearPlayerVitalRemainders(player.getUUID());
-                this.ctx.data().setDirty();
-            }
+            hive.clearPlayerVitalRemainders(player.getUUID());
+            this.ctx.data().setDirty();
             return;
         }
         for (ServerPlayer member : this.ctx.getAliveMembers(hiveId)) {
@@ -569,10 +579,13 @@ public final class DeathCascadeService {
 
     public boolean tryActivateGroupTotem(LivingEntity entity, DamageSource source) {
         if (this.ctx.isHandlingGroupTotem()
-            || !HiveMindConfig.isFullAffinity()
             || source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)
             || !(entity instanceof ServerPlayer victim)
             || !this.ctx.isAttached(victim)) {
+            return false;
+        }
+        HiveSettings settings = settingsFor(victim);
+        if (!settings.isFullAffinity()) {
             return false;
         }
         String hiveId = this.ctx.getAttachedHiveId(victim.getUUID());
@@ -589,7 +602,7 @@ public final class DeathCascadeService {
             if (candidate == victim || candidate.isSpectator()) {
                 continue;
             }
-            if (candidate.isCreative() && HiveMindConfig.isExcludeCreativeFromDeathEnabled()) {
+            if (candidate.isCreative() && settings.excludeCreativeFromDeath()) {
                 continue;
             }
             for (InteractionHand hand : InteractionHand.values()) {

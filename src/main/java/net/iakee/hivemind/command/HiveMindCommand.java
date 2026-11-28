@@ -527,6 +527,7 @@ public final class HiveMindCommand {
         ServerPlayer player = context.getSource().getPlayerOrException();
         MinecraftServer server = context.getSource().getServer();
         String hiveId = HiveMindManager.getHiveId(player);
+        net.iakee.hivemind.config.HiveSettings settings = HiveMindManager.effectiveSettingsForPlayer(player);
         List<ServerPlayer> onlineMembers = HiveMindManager.getOnlineMembers(server, hiveId);
         int hungerScale = HiveMindManager.getHungerScaleDenominator(server, hiveId);
         String memberNames = onlineMembers.stream()
@@ -536,7 +537,7 @@ public final class HiveMindCommand {
             ? HiveMindLang.translatable("hivemind.command.status.none")
             : Component.literal(memberNames);
         Component sharedKbText = HiveMindLang.translatable(
-            HiveMindConfig.isSharedKnockbackEnabled() ? "hivemind.command.on" : "hivemind.command.off"
+            settings.sharedKnockback() ? "hivemind.command.on" : "hivemind.command.off"
         );
 
         context.getSource().sendSuccess(
@@ -546,10 +547,10 @@ public final class HiveMindCommand {
                     hiveId,
                     onlineMembers.size(),
                     membersText,
-                    HiveMindConfig.getAffinityPercent(),
-                    String.format(Locale.ROOT, "%.2f", HiveMindConfig.getHungerWeight()),
+                    settings.affinity(),
+                    String.format(Locale.ROOT, "%.2f", settings.hungerWeight()),
                     hungerScale,
-                    String.format(Locale.ROOT, "%.2f", HiveMindConfig.getXpWeight()),
+                    String.format(Locale.ROOT, "%.2f", settings.xpWeight()),
                     hungerScale,
                     sharedKbText,
                     String.format(Locale.ROOT, "%.1f", player.getHealth()),
