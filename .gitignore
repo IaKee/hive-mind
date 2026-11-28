@@ -23,7 +23,7 @@ classes/
 bin/
 .classpath
 .project
-logs/*
+logs/
 
 # macos
 

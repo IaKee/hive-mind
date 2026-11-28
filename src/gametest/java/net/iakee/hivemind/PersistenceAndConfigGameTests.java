@@ -822,7 +822,7 @@ public class PersistenceAndConfigGameTests {
                 .orElse(null);
             helper.assertTrue(truncatedChat != null, "Crowd join chat summary must truncate long list and keep hover tooltip");
             Component tooltip = findHoverText(truncatedChat);
-            helper.assertTrue(tooltip != null && tooltip.getString().contains("JoinPeer5"),
+            helper.assertTrue(tooltip != null && tooltip.getString().contains("JoinPeer5"),
                 "Truncated hover tooltip must list hidden member names");
 
             java.util.UUID opUuid = java.util.UUID.randomUUID();
