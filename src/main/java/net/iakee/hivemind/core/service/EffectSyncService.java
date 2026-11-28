@@ -235,7 +235,7 @@ public final class EffectSyncService {
                         copy.onEffectStarted(member);
                     }
                     if (MobEffects.HERO_OF_THE_VILLAGE.equals(entry.effect)) {
-                        this.ctx.progressionAndSocial().refreshOpenMerchantPricesForHive(entry.hiveId);
+                        this.ctx.socialEntity().refreshOpenMerchantPricesForHive(entry.hiveId);
                     }
                 }
             } finally {
@@ -339,7 +339,7 @@ public final class EffectSyncService {
             this.ctx.setSyncingEffects(false);
         }
         if (MobEffects.HERO_OF_THE_VILLAGE.equals(effect.getEffect())) {
-            this.ctx.progressionAndSocial().refreshOpenMerchantPricesForHive(hiveId);
+            this.ctx.socialEntity().refreshOpenMerchantPricesForHive(hiveId);
         }
     }
 
@@ -414,7 +414,7 @@ public final class EffectSyncService {
             this.ctx.setSyncingEffects(false);
         }
         if (MobEffects.HERO_OF_THE_VILLAGE.equals(effect.getEffect())) {
-            this.ctx.progressionAndSocial().refreshOpenMerchantPricesForHive(hiveId);
+            this.ctx.socialEntity().refreshOpenMerchantPricesForHive(hiveId);
         }
     }
 
@@ -740,7 +740,7 @@ public final class EffectSyncService {
             this.ctx.data().setDirty();
         }
         if (MobEffects.HERO_OF_THE_VILLAGE.equals(effectHolder)) {
-            this.ctx.progressionAndSocial().refreshOpenMerchantPricesForHive(hiveId);
+            this.ctx.socialEntity().refreshOpenMerchantPricesForHive(hiveId);
         }
     }
 
@@ -831,7 +831,7 @@ public final class EffectSyncService {
             this.ctx.setSyncingEffects(false);
         }
         if (heroRemoved) {
-            this.ctx.progressionAndSocial().refreshOpenMerchantPricesForHive(hiveId);
+            this.ctx.socialEntity().refreshOpenMerchantPricesForHive(hiveId);
         }
     }
 

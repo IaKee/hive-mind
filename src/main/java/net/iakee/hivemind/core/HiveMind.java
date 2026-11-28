@@ -1,7 +1,6 @@
 package net.iakee.hivemind.core;
 
 import com.mojang.serialization.Codec;
-import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
@@ -13,7 +12,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
-import net.minecraft.world.ItemStackWithSlot;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -31,10 +29,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,178 +41,15 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Canonical shared state for a single non-overlapping Hive Mind group.
+ * Canonical shared runtime state and domain rules for a single non-overlapping Hive Mind group.
+ * Persistence schema lives in {@link HiveMindCodec}, fractional remainders in {@link HivePlayerRemainders},
+ * and per-tick hazard/ticker tracking in {@link HiveTickState}.
  */
 public final class HiveMind {
     public static final int MAIN_INVENTORY_SIZE = Inventory.INVENTORY_SIZE;
     public static final int ENDER_CHEST_SIZE = 27;
     public static final int DEFAULT_AIR_SUPPLY = 300;
-
-    private record InventoryState(
-        List<ItemStackWithSlot> items,
-        List<ItemStackWithSlot> enderChest,
-        Map<EquipmentSlot, ItemStack> equipment
-    ) {
-        static final InventoryState EMPTY = new InventoryState(List.of(), List.of(), Map.of());
-        static final Codec<InventoryState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            ItemStackWithSlot.CODEC.listOf().optionalFieldOf("items", List.of()).forGetter(InventoryState::items),
-            ItemStackWithSlot.CODEC.listOf().optionalFieldOf("ender_chest", List.of()).forGetter(InventoryState::enderChest),
-            Codec.unboundedMap(EquipmentSlot.CODEC, ItemStack.CODEC)
-                .optionalFieldOf("equipment", Map.of())
-                .forGetter(InventoryState::equipment)
-        ).apply(instance, InventoryState::new));
-    }
-
-    private record VitalsState(
-        float health,
-        float absorption,
-        int foodLevel,
-        float saturationLevel,
-        float exhaustionLevel,
-        int foodTickTimer,
-        int airSupply,
-        int fireTicks,
-        int freezeTicks,
-        List<MobEffectInstance> effects
-    ) {
-        static final VitalsState DEFAULT = new VitalsState(20.0F, 0.0F, 20, 5.0F, 0.0F, 0, DEFAULT_AIR_SUPPLY, 0, 0, List.of());
-        static final Codec<VitalsState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.FLOAT.optionalFieldOf("health", 20.0F).forGetter(VitalsState::health),
-            Codec.FLOAT.optionalFieldOf("absorption", 0.0F).forGetter(VitalsState::absorption),
-            Codec.INT.optionalFieldOf("food_level", 20).forGetter(VitalsState::foodLevel),
-            Codec.FLOAT.optionalFieldOf("saturation_level", 5.0F).forGetter(VitalsState::saturationLevel),
-            Codec.FLOAT.optionalFieldOf("exhaustion_level", 0.0F).forGetter(VitalsState::exhaustionLevel),
-            Codec.INT.optionalFieldOf("food_tick_timer", 0).forGetter(VitalsState::foodTickTimer),
-            Codec.INT.optionalFieldOf("air_supply", DEFAULT_AIR_SUPPLY).forGetter(VitalsState::airSupply),
-            Codec.INT.optionalFieldOf("fire_ticks", 0).forGetter(VitalsState::fireTicks),
-            Codec.INT.optionalFieldOf("freeze_ticks", 0).forGetter(VitalsState::freezeTicks),
-            MobEffectInstance.CODEC.listOf().optionalFieldOf("effects", List.of()).forGetter(VitalsState::effects)
-        ).apply(instance, VitalsState::new));
-    }
-
-    private record PlayerRemainderState(
-        double damage,
-        double heal,
-        double absorption,
-        double healthBoost,
-        double infestedChanceScale,
-        Map<Holder<MobEffect>, Double> effectDurations,
-        Map<Holder<MobEffect>, Double> effectTriggers
-    ) {
-        static final Codec<PlayerRemainderState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.DOUBLE.optionalFieldOf("damage", 0.0D).forGetter(PlayerRemainderState::damage),
-            Codec.DOUBLE.optionalFieldOf("heal", 0.0D).forGetter(PlayerRemainderState::heal),
-            Codec.DOUBLE.optionalFieldOf("absorption", 0.0D).forGetter(PlayerRemainderState::absorption),
-            Codec.DOUBLE.optionalFieldOf("health_boost", 0.0D).forGetter(PlayerRemainderState::healthBoost),
-            Codec.DOUBLE.optionalFieldOf("infested_chance_scale", 1.0D).forGetter(PlayerRemainderState::infestedChanceScale),
-            Codec.unboundedMap(MobEffect.CODEC, Codec.DOUBLE)
-                .optionalFieldOf("effect_durations", Map.of())
-                .forGetter(PlayerRemainderState::effectDurations),
-            Codec.unboundedMap(MobEffect.CODEC, Codec.DOUBLE)
-                .optionalFieldOf("effect_triggers", Map.of())
-                .forGetter(PlayerRemainderState::effectTriggers)
-        ).apply(instance, PlayerRemainderState::new));
-    }
-
-    private static final class MutablePlayerRemainders {
-        double damage;
-        double heal;
-        double absorption;
-        double healthBoost;
-        double infestedChanceScale = 1.0D;
-        final Map<Holder<MobEffect>, Double> effectDurations = new LinkedHashMap<>();
-        final Map<Holder<MobEffect>, Double> effectTriggers = new LinkedHashMap<>();
-
-        boolean isEmpty() {
-            return this.damage <= 0.0D
-                && this.heal <= 0.0D
-                && this.absorption <= 0.0D
-                && this.healthBoost <= 0.0D
-                && Math.abs(this.infestedChanceScale - 1.0D) <= 1.0E-9D
-                && this.effectDurations.isEmpty()
-                && this.effectTriggers.isEmpty();
-        }
-    }
-
-    private record ProgressState(
-        int xpLevel,
-        int xpTotal,
-        float xpProgress,
-        double xpRemainder,
-        double xpLevelRemainder,
-        int enchantmentSeed,
-        Optional<ServerPlayer.RespawnConfig> respawn,
-        Map<Identifier, AdvancementProgress> advancements,
-        List<ResourceKey<Recipe<?>>> knownRecipes,
-        List<ResourceKey<Recipe<?>>> highlightRecipes
-    ) {
-        static final ProgressState DEFAULT = new ProgressState(0, 0, 0.0F, 0.0D, 0.0D, 0, Optional.empty(), Map.of(), List.of(), List.of());
-        static final Codec<ProgressState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.INT.optionalFieldOf("xp_level", 0).forGetter(ProgressState::xpLevel),
-            Codec.INT.optionalFieldOf("xp_total", 0).forGetter(ProgressState::xpTotal),
-            Codec.FLOAT.optionalFieldOf("xp_progress", 0.0F).forGetter(ProgressState::xpProgress),
-            Codec.DOUBLE.optionalFieldOf("xp_remainder", 0.0D).forGetter(ProgressState::xpRemainder),
-            Codec.DOUBLE.optionalFieldOf("xp_level_remainder", 0.0D).forGetter(ProgressState::xpLevelRemainder),
-            Codec.INT.optionalFieldOf("enchantment_seed", 0).forGetter(ProgressState::enchantmentSeed),
-            ServerPlayer.RespawnConfig.CODEC.optionalFieldOf("respawn").forGetter(ProgressState::respawn),
-            Codec.unboundedMap(Identifier.CODEC, AdvancementProgress.CODEC)
-                .optionalFieldOf("advancements", Map.of())
-                .forGetter(ProgressState::advancements),
-            Recipe.KEY_CODEC.listOf().optionalFieldOf("known_recipes", List.of()).forGetter(ProgressState::knownRecipes),
-            Recipe.KEY_CODEC.listOf().optionalFieldOf("highlight_recipes", List.of()).forGetter(ProgressState::highlightRecipes)
-        ).apply(instance, ProgressState::new));
-    }
-
-    private record ManagementState(
-        Optional<String> leaderUuid,
-        String leaderName,
-        HivePrivacyMode privacy,
-        String passwordHash,
-        Map<String, String> knownMembers,
-        boolean customSettings,
-        HiveSettings settings,
-        Optional<Boolean> managed
-    ) {
-        static final ManagementState DEFAULT = new ManagementState(
-            Optional.empty(),
-            "",
-            HivePrivacyMode.OPEN,
-            "",
-            Map.of(),
-            false,
-            HiveSettings.defaults(),
-            Optional.empty()
-        );
-        static final Codec<ManagementState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.STRING.optionalFieldOf("leader_uuid").forGetter(ManagementState::leaderUuid),
-            Codec.STRING.optionalFieldOf("leader_name", "").forGetter(ManagementState::leaderName),
-            HivePrivacyMode.CODEC.optionalFieldOf("privacy", HivePrivacyMode.OPEN).forGetter(ManagementState::privacy),
-            Codec.STRING.optionalFieldOf("password_hash", "").forGetter(ManagementState::passwordHash),
-            Codec.unboundedMap(Codec.STRING, Codec.STRING)
-                .optionalFieldOf("known_members", Map.of())
-                .forGetter(ManagementState::knownMembers),
-            Codec.BOOL.optionalFieldOf("custom_settings", false).forGetter(ManagementState::customSettings),
-            HiveSettings.CODEC.optionalFieldOf("settings", HiveSettings.defaults()).forGetter(ManagementState::settings),
-            Codec.BOOL.optionalFieldOf("managed").forGetter(ManagementState::managed)
-        ).apply(instance, ManagementState::new));
-    }
-
-    public static final Codec<HiveMind> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-        Codec.STRING.fieldOf("id").forGetter(HiveMind::getId),
-        Codec.BOOL.optionalFieldOf("initialized", false).forGetter(HiveMind::isInitialized),
-        InventoryState.CODEC.optionalFieldOf("inventory_state", InventoryState.EMPTY).forGetter(HiveMind::encodeInventoryState),
-        VitalsState.CODEC.optionalFieldOf("vitals_state", VitalsState.DEFAULT).forGetter(HiveMind::encodeVitalsState),
-        ProgressState.CODEC.optionalFieldOf("progress_state", ProgressState.DEFAULT).forGetter(HiveMind::encodeProgressState),
-        Codec.unboundedMap(Codec.STRING, PlayerRemainderState.CODEC)
-            .optionalFieldOf("player_remainders", Map.of())
-            .forGetter(HiveMind::encodePlayerRemainders),
-        ItemStack.CODEC.listOf().optionalFieldOf("pending_sync_drops", List.of()).forGetter(HiveMind::encodePendingSyncDrops),
-        Codec.LONG.optionalFieldOf("last_active_epoch", 0L).forGetter(HiveMind::getLastActiveEpoch),
-        Codec.LONG.optionalFieldOf("last_active_game_time", 0L).forGetter(HiveMind::getLastActiveGameTime),
-        Codec.BOOL.optionalFieldOf("orphaned", false).forGetter(HiveMind::isOrphaned),
-        Codec.LONG.optionalFieldOf("orphaned_epoch", 0L).forGetter(HiveMind::getOrphanedEpoch),
-        ManagementState.CODEC.optionalFieldOf("management", ManagementState.DEFAULT).forGetter(HiveMind::encodeManagementState)
-    ).apply(instance, HiveMind::fromCodec));
+    public static final Codec<HiveMind> CODEC = HiveMindCodec.CODEC;
 
     private final String id;
     private boolean initialized;
@@ -239,7 +71,8 @@ public final class HiveMind {
     private final Map<Identifier, AdvancementProgress> advancements;
     private final Set<ResourceKey<Recipe<?>>> knownRecipes;
     private final Set<ResourceKey<Recipe<?>>> highlightRecipes;
-    private final Map<UUID, MutablePlayerRemainders> playerRemainders;
+    private final HivePlayerRemainders remainders;
+    private final HiveTickState tickState;
     private final List<ItemStack> pendingSyncDrops;
     private long lastActiveEpoch;
     private long lastActiveGameTime;
@@ -252,78 +85,13 @@ public final class HiveMind {
     private final Map<UUID, String> knownMembers = new LinkedHashMap<>();
     private boolean customSettings = false;
     private boolean managed = false;
-    private HiveSettings settings = HiveMindConfig.toHiveSettings();
-    private HiveMindConfig.SlotSyncState lastAppliedSlotSync = HiveMindConfig.getSlotSyncState();
-    private boolean lastAppliedSyncEffects = HiveMindConfig.isSyncEffectsEnabled();
-    private boolean lastAppliedSyncAdvancements = HiveMindConfig.isSyncAdvancementsEnabled();
-    private int lastAppliedAffinityPercent = HiveMindConfig.getAffinityPercent();
-
-    public enum HazardCapCategory {
-        LAVA,
-        DROWN,
-        FIRE,
-        FREEZE,
-        POISON,
-        WITHER,
-        CACTUS,
-        SWEET_BERRY_BUSH,
-        DRAGON_BREATH
-    }
-
-    public static final class HazardWindowState {
-        private long windowStartTick = Long.MIN_VALUE;
-        private float maxPreCooldownDamage = 0.0F;
-        private @Nullable UUID primarySourcePlayer = null;
-        private final Map<UUID, Float> sharedDamageReceived = new HashMap<>();
-
-        public long getWindowStartTick() {
-            return this.windowStartTick;
-        }
-
-        public float getMaxPreCooldownDamage() {
-            return this.maxPreCooldownDamage;
-        }
-
-        public @Nullable UUID getPrimarySourcePlayer() {
-            return this.primarySourcePlayer;
-        }
-
-        public float getSharedDamageReceived(UUID playerId) {
-            return this.sharedDamageReceived.getOrDefault(playerId, 0.0F);
-        }
-
-        public void recordSharedDamageReceived(UUID playerId, float amount) {
-            if (amount > 0.0F) {
-                this.sharedDamageReceived.merge(playerId, amount, Float::sum);
-            }
-        }
-
-        public void resetWindow(long gameTime, float preCooldownDamage, @Nullable UUID sourcePlayer) {
-            this.windowStartTick = gameTime;
-            this.maxPreCooldownDamage = preCooldownDamage;
-            this.primarySourcePlayer = sourcePlayer;
-            this.sharedDamageReceived.clear();
-        }
-
-        public void updateMaxPreCooldownDamage(float preCooldownDamage) {
-            if (preCooldownDamage > this.maxPreCooldownDamage) {
-                this.maxPreCooldownDamage = preCooldownDamage;
-            }
-        }
-    }
-
-    private long lastFoodTickGameTime = -1L;
-    private long lastPeacefulRegenTickGameTime = -1L;
-    private long lastEnvironmentTickGameTime = -1L;
-    private long lastFreezeIncrementGameTime = -1L;
-    private final EnumMap<HazardCapCategory, HazardWindowState> hazardWindows = new EnumMap<>(HazardCapCategory.class);
-    private boolean anyMemberUnderwater = false;
+    private HiveSettings settings;
+    private HiveMindConfig.SlotSyncState lastAppliedSlotSync;
+    private boolean lastAppliedSyncEffects;
+    private boolean lastAppliedSyncAdvancements;
+    private int lastAppliedAffinityPercent;
     private double xpRemainder = 0.0D;
     private double xpLevelRemainder = 0.0D;
-    private final Map<Holder<MobEffect>, EffectTickClaim> primaryEffectTickers = new HashMap<>();
-
-    private record EffectTickClaim(long gameTime, @Nullable UUID tickerUuid) {
-    }
 
     public HiveMind(String id) {
         this.id = id;
@@ -346,8 +114,15 @@ public final class HiveMind {
         this.advancements = new LinkedHashMap<>();
         this.knownRecipes = new LinkedHashSet<>();
         this.highlightRecipes = new LinkedHashSet<>();
-        this.playerRemainders = new HashMap<>();
+        this.remainders = new HivePlayerRemainders();
+        this.tickState = new HiveTickState();
         this.pendingSyncDrops = new ArrayList<>();
+        HiveSettings defaults = HiveMindConfig.toHiveSettings();
+        this.settings = defaults;
+        this.lastAppliedSlotSync = defaults.slotSyncState();
+        this.lastAppliedSyncEffects = defaults.syncEffects();
+        this.lastAppliedSyncAdvancements = defaults.syncAdvancements();
+        this.lastAppliedAffinityPercent = defaults.affinity();
     }
 
     private static int nonZeroRandomSeed() {
@@ -355,253 +130,63 @@ public final class HiveMind {
         return seed != 0 ? seed : 1;
     }
 
-    private static double sanitizeRemainder(double value) {
-        return Double.isFinite(value) && value > 0.0D ? value : 0.0D;
-    }
-
-    private static HiveMind fromCodec(
-        String id,
+    void applyLifecycleFromCodec(
         boolean initialized,
-        InventoryState invState,
-        VitalsState vitals,
-        ProgressState progress,
-        Map<String, PlayerRemainderState> remainders,
-        List<ItemStack> pendingSyncDrops,
         long lastActiveEpoch,
         long lastActiveGameTime,
         boolean orphaned,
-        long orphanedEpoch,
-        ManagementState management
+        long orphanedEpoch
     ) {
-        HiveMind hive = new HiveMind(id);
-        hive.initialized = initialized;
-        hive.lastActiveEpoch = Math.max(0L, lastActiveEpoch);
-        hive.lastActiveGameTime = Math.max(0L, lastActiveGameTime);
-        hive.orphaned = orphaned;
-        hive.orphanedEpoch = orphaned ? Math.max(0L, orphanedEpoch) : 0L;
-        if (management != null) {
-            management.leaderUuid().ifPresent(raw -> {
-                try {
-                    hive.leaderUuid = UUID.fromString(raw);
-                } catch (IllegalArgumentException ignored) {
-                }
-            });
-            hive.leaderName = management.leaderName() != null ? management.leaderName() : "";
-            hive.privacyMode = management.privacy() != null ? management.privacy() : HivePrivacyMode.OPEN;
-            hive.passwordHash = management.passwordHash() != null ? management.passwordHash() : "";
-            management.knownMembers().forEach((uuidStr, name) -> {
-                try {
-                    if (name != null && !name.isBlank()) {
-                        hive.knownMembers.put(UUID.fromString(uuidStr), name);
-                    }
-                } catch (IllegalArgumentException ignored) {
-                }
-            });
-            hive.customSettings = management.customSettings();
-            // Saves written before the flag existed: hives created through the GUI always had a leader.
-            hive.managed = management.managed().orElse(hive.leaderUuid != null);
-            if (management.settings() != null) {
-                hive.settings = management.settings().sanitized();
-            }
-            HiveSettings effective = hive.effectiveSettings();
-            hive.lastAppliedSlotSync = effective.slotSyncState();
-            hive.lastAppliedSyncEffects = effective.syncEffects();
-            hive.lastAppliedSyncAdvancements = effective.syncAdvancements();
-            hive.lastAppliedAffinityPercent = effective.affinity();
-        }
-
-        for (ItemStackWithSlot entry : invState.items()) {
-            if (entry.isValidInContainer(MAIN_INVENTORY_SIZE)) {
-                hive.items.set(entry.slot(), entry.stack().copy());
-            }
-        }
-
-        for (ItemStackWithSlot entry : invState.enderChest()) {
-            if (entry.isValidInContainer(ENDER_CHEST_SIZE)) {
-                hive.enderChestItems.set(entry.slot(), entry.stack().copy());
-            }
-        }
-
-        invState.equipment().forEach((slot, stack) -> {
-            if (slot != EquipmentSlot.MAINHAND && !stack.isEmpty()) {
-                hive.equipmentMap.put(slot, stack.copy());
-            }
-        });
-
-        hive.health = Math.max(0.0F, vitals.health());
-        hive.absorption = Math.max(0.0F, vitals.absorption());
-        hive.foodData.setFoodLevel(Mth.clamp(vitals.foodLevel(), 0, 20));
-        hive.foodData.setSaturation(Mth.clamp(vitals.saturationLevel(), 0.0F, 20.0F));
-        ((HiveFoodDataFieldsAccess) hive.foodData).hivemind$setExhaustionLevel(Math.max(0.0F, vitals.exhaustionLevel()));
-        ((HiveFoodDataFieldsAccess) hive.foodData).hivemind$setTickTimer(Math.max(0, vitals.foodTickTimer()));
-        hive.airSupply = Mth.clamp(vitals.airSupply(), -20, DEFAULT_AIR_SUPPLY);
-        hive.remainingFireTicks = Math.max(0, vitals.fireTicks());
-        hive.ticksFrozen = Mth.clamp(vitals.freezeTicks(), 0, 140);
-
-        for (MobEffectInstance effect : vitals.effects()) {
-            hive.effects.put(effect.getEffect(), new MobEffectInstance(effect));
-        }
-
-        hive.experienceLevel = Math.max(0, progress.xpLevel());
-        hive.totalExperience = Math.max(0, progress.xpTotal());
-        hive.experienceProgress = Mth.clamp(progress.xpProgress(), 0.0F, 1.0F);
-        hive.xpRemainder = sanitizeRemainder(progress.xpRemainder());
-        hive.xpLevelRemainder = sanitizeRemainder(progress.xpLevelRemainder());
-        hive.enchantmentSeed = progress.enchantmentSeed() != 0 ? progress.enchantmentSeed() : nonZeroRandomSeed();
-        hive.respawnConfig = progress.respawn().orElse(null);
-
-        progress.advancements().forEach((advId, advProg) -> {
-            if (advProg.hasProgress()) {
-                hive.advancements.put(advId, advProg);
-            }
-        });
-        hive.knownRecipes.addAll(progress.knownRecipes());
-        hive.highlightRecipes.addAll(progress.highlightRecipes());
-
-        remainders.forEach((uuidStr, state) -> {
-            try {
-                UUID uuid = UUID.fromString(uuidStr);
-                MutablePlayerRemainders target = new MutablePlayerRemainders();
-                target.damage = sanitizeRemainder(state.damage());
-                target.heal = sanitizeRemainder(state.heal());
-                target.absorption = sanitizeRemainder(state.absorption());
-                target.healthBoost = sanitizeRemainder(state.healthBoost());
-                target.infestedChanceScale = Double.isFinite(state.infestedChanceScale())
-                    ? Mth.clamp(state.infestedChanceScale(), 0.0D, 1.0D)
-                    : 1.0D;
-                state.effectDurations().forEach((effect, rem) -> {
-                    double sanitized = sanitizeRemainder(rem);
-                    if (sanitized > 0.0D) {
-                        target.effectDurations.put(effect, sanitized);
-                    }
-                });
-                state.effectTriggers().forEach((effect, rem) -> {
-                    double sanitized = sanitizeRemainder(rem);
-                    if (sanitized > 0.0D) {
-                        target.effectTriggers.put(effect, sanitized);
-                    }
-                });
-                if (!target.isEmpty()) {
-                    hive.playerRemainders.put(uuid, target);
-                }
-            } catch (IllegalArgumentException ignored) {
-            }
-        });
-
-        for (ItemStack pending : pendingSyncDrops) {
-            if (!pending.isEmpty()) {
-                hive.pendingSyncDrops.add(pending.copy());
-            }
-        }
-
-        return hive;
+        this.initialized = initialized;
+        this.lastActiveEpoch = Math.max(0L, lastActiveEpoch);
+        this.lastActiveGameTime = Math.max(0L, lastActiveGameTime);
+        this.orphaned = orphaned;
+        this.orphanedEpoch = orphaned ? Math.max(0L, orphanedEpoch) : 0L;
     }
 
-    private List<ItemStack> encodePendingSyncDrops() {
-        if (this.pendingSyncDrops.isEmpty()) {
-            return List.of();
+    void applyManagementFromCodec(
+        @Nullable UUID leaderUuid,
+        @Nullable String leaderName,
+        @Nullable HivePrivacyMode privacyMode,
+        @Nullable String passwordHash,
+        Map<UUID, String> knownMembers,
+        boolean customSettings,
+        @Nullable HiveSettings settings,
+        Optional<Boolean> managed
+    ) {
+        this.leaderUuid = leaderUuid;
+        this.leaderName = leaderName != null ? leaderName : "";
+        this.privacyMode = privacyMode != null ? privacyMode : HivePrivacyMode.OPEN;
+        this.passwordHash = passwordHash != null ? passwordHash : "";
+        this.knownMembers.clear();
+        this.knownMembers.putAll(knownMembers);
+        this.customSettings = customSettings;
+        // Saves written before the flag existed: hives created through the GUI always had a leader.
+        this.managed = managed.orElse(this.leaderUuid != null);
+        if (settings != null) {
+            this.settings = settings.sanitized();
         }
-        List<ItemStack> copies = new ArrayList<>(this.pendingSyncDrops.size());
-        for (ItemStack stack : this.pendingSyncDrops) {
-            if (!stack.isEmpty()) {
-                copies.add(stack.copy());
-            }
-        }
-        return copies;
+        HiveSettings effective = effectiveSettings();
+        this.lastAppliedSlotSync = effective.slotSyncState();
+        this.lastAppliedSyncEffects = effective.syncEffects();
+        this.lastAppliedSyncAdvancements = effective.syncAdvancements();
+        this.lastAppliedAffinityPercent = effective.affinity();
     }
 
-    private InventoryState encodeInventoryState() {
-        EnumMap<EquipmentSlot, ItemStack> equip = new EnumMap<>(EquipmentSlot.class);
-        this.equipmentMap.forEach((slot, stack) -> {
-            if (slot != EquipmentSlot.MAINHAND && !stack.isEmpty()) {
-                equip.put(slot, stack.copy());
-            }
-        });
-        return new InventoryState(encodeSlotList(this.items), encodeSlotList(this.enderChestItems), equip);
+    HivePlayerRemainders remainders() {
+        return this.remainders;
     }
 
-    private VitalsState encodeVitalsState() {
-        List<MobEffectInstance> effectCopies = new ArrayList<>(this.effects.size());
-        for (MobEffectInstance effect : this.effects.values()) {
-            effectCopies.add(new MobEffectInstance(effect));
-        }
-        return new VitalsState(
-            this.health,
-            this.absorption,
-            this.foodData.getFoodLevel(),
-            this.foodData.getSaturationLevel(),
-            ((HiveFoodDataFieldsAccess) this.foodData).hivemind$getExhaustionLevel(),
-            ((HiveFoodDataFieldsAccess) this.foodData).hivemind$getTickTimer(),
-            this.airSupply,
-            this.remainingFireTicks,
-            this.ticksFrozen,
-            effectCopies
-        );
+    List<ItemStack> pendingSyncDropsView() {
+        return this.pendingSyncDrops;
     }
 
-    private ProgressState encodeProgressState() {
-        Map<Identifier, AdvancementProgress> advMap = new LinkedHashMap<>();
-        this.advancements.forEach((advId, prog) -> {
-            if (prog.hasProgress()) {
-                advMap.put(advId, prog);
-            }
-        });
-        return new ProgressState(
-            this.experienceLevel,
-            this.totalExperience,
-            this.experienceProgress,
-            this.xpRemainder,
-            this.xpLevelRemainder,
-            this.enchantmentSeed,
-            Optional.ofNullable(this.respawnConfig),
-            advMap,
-            List.copyOf(this.knownRecipes),
-            List.copyOf(this.highlightRecipes)
-        );
+    String passwordHashForCodec() {
+        return this.passwordHash != null ? this.passwordHash : "";
     }
 
-    private Map<String, PlayerRemainderState> encodePlayerRemainders() {
-        Map<String, PlayerRemainderState> encoded = new LinkedHashMap<>();
-        this.playerRemainders.forEach((uuid, rem) -> {
-            if (!rem.isEmpty()) {
-                encoded.put(uuid.toString(), new PlayerRemainderState(
-                    rem.damage,
-                    rem.heal,
-                    rem.absorption,
-                    rem.healthBoost,
-                    rem.infestedChanceScale,
-                    Map.copyOf(rem.effectDurations),
-                    Map.copyOf(rem.effectTriggers)
-                ));
-            }
-        });
-        return encoded;
-    }
-
-    private static List<ItemStackWithSlot> encodeSlotList(NonNullList<ItemStack> slotList) {
-        List<ItemStackWithSlot> list = new ArrayList<>();
-        for (int i = 0; i < slotList.size(); i++) {
-            ItemStack stack = slotList.get(i);
-            if (!stack.isEmpty()) {
-                list.add(new ItemStackWithSlot(i, stack.copy()));
-            }
-        }
-        return list;
-    }
-
-    private ManagementState encodeManagementState() {
-        Map<String, String> members = new LinkedHashMap<>(this.knownMembers.size());
-        this.knownMembers.forEach((uuid, name) -> members.put(uuid.toString(), name));
-        return new ManagementState(
-            Optional.ofNullable(this.leaderUuid).map(UUID::toString),
-            this.leaderName != null ? this.leaderName : "",
-            this.privacyMode != null ? this.privacyMode : HivePrivacyMode.OPEN,
-            this.passwordHash != null ? this.passwordHash : "",
-            members,
-            this.customSettings,
-            this.settings != null ? this.settings : HiveSettings.defaults(),
-            Optional.of(this.managed)
-        );
+    HiveSettings rawSettingsForCodec() {
+        return this.settings != null ? this.settings : HiveSettings.defaults();
     }
 
     public String getId() {
@@ -890,8 +475,8 @@ public final class HiveMind {
         this.remainingFireTicks = 0;
         this.ticksFrozen = 0;
         this.effects.clear();
-        this.playerRemainders.clear();
-        this.hazardWindows.clear();
+        this.remainders.clearAll();
+        this.tickState.clearHazardWindows();
     }
 
     public void resetExperience() {
@@ -907,7 +492,7 @@ public final class HiveMind {
     }
 
     public void setXpRemainder(double xpRemainder) {
-        this.xpRemainder = sanitizeRemainder(xpRemainder);
+        this.xpRemainder = HivePlayerRemainders.sanitizePositive(xpRemainder);
     }
 
     public double getXpLevelRemainder() {
@@ -915,160 +500,83 @@ public final class HiveMind {
     }
 
     public void setXpLevelRemainder(double xpLevelRemainder) {
-        this.xpLevelRemainder = sanitizeRemainder(xpLevelRemainder);
+        this.xpLevelRemainder = HivePlayerRemainders.sanitizePositive(xpLevelRemainder);
     }
 
     public double getDamageRemainder(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.damage : 0.0D;
+        return this.remainders.getDamage(playerId);
     }
 
     public void setDamageRemainder(UUID playerId, double value) {
-        updatePlayerRemainder(playerId, value, (rem, v) -> rem.damage = v);
+        this.remainders.setDamage(playerId, value);
     }
 
     public double getHealRemainder(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.heal : 0.0D;
+        return this.remainders.getHeal(playerId);
     }
 
     public void setHealRemainder(UUID playerId, double value) {
-        updatePlayerRemainder(playerId, value, (rem, v) -> rem.heal = v);
+        this.remainders.setHeal(playerId, value);
     }
 
     public double getAbsorptionRemainder(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.absorption : 0.0D;
+        return this.remainders.getAbsorption(playerId);
     }
 
     public void setAbsorptionRemainder(UUID playerId, double value) {
-        updatePlayerRemainder(playerId, value, (rem, v) -> rem.absorption = v);
+        this.remainders.setAbsorption(playerId, value);
     }
 
     public double getHealthBoostRemainder(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.healthBoost : 0.0D;
+        return this.remainders.getHealthBoost(playerId);
     }
 
     public void setHealthBoostRemainder(UUID playerId, double value) {
-        updatePlayerRemainder(playerId, value, (rem, v) -> rem.healthBoost = v);
+        this.remainders.setHealthBoost(playerId, value);
     }
 
     public double getInfestedChanceScale(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.infestedChanceScale : 1.0D;
+        return this.remainders.getInfestedChanceScale(playerId);
     }
 
     public void setInfestedChanceScale(UUID playerId, double scale) {
-        double sanitized = Double.isFinite(scale) ? Mth.clamp(scale, 0.0D, 1.0D) : 1.0D;
-        if (Math.abs(sanitized - 1.0D) <= 1.0E-9D) {
-            MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-            if (rem != null) {
-                rem.infestedChanceScale = 1.0D;
-                if (rem.isEmpty()) {
-                    this.playerRemainders.remove(playerId);
-                }
-            }
-            return;
-        }
-        this.playerRemainders.computeIfAbsent(playerId, ignored -> new MutablePlayerRemainders()).infestedChanceScale = sanitized;
+        this.remainders.setInfestedChanceScale(playerId, scale);
     }
 
     public double getEffectDurationRemainder(UUID playerId, Holder<MobEffect> effect) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.effectDurations.getOrDefault(effect, 0.0D) : 0.0D;
+        return this.remainders.getEffectDuration(playerId, effect);
     }
 
     public void setEffectDurationRemainder(UUID playerId, Holder<MobEffect> effect, double value) {
-        updateEffectMapRemainder(playerId, effect, value, rem -> rem.effectDurations);
+        this.remainders.setEffectDuration(playerId, effect, value);
     }
 
     public double getEffectTriggerRemainder(UUID playerId, Holder<MobEffect> effect) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        return rem != null ? rem.effectTriggers.getOrDefault(effect, 0.0D) : 0.0D;
+        return this.remainders.getEffectTrigger(playerId, effect);
     }
 
     public void setEffectTriggerRemainder(UUID playerId, Holder<MobEffect> effect, double value) {
-        updateEffectMapRemainder(playerId, effect, value, rem -> rem.effectTriggers);
-    }
-
-    private void updatePlayerRemainder(
-        UUID playerId,
-        double value,
-        java.util.function.ObjDoubleConsumer<MutablePlayerRemainders> setter
-    ) {
-        double sanitized = sanitizeRemainder(value);
-        if (sanitized <= 0.0D) {
-            MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-            if (rem != null) {
-                setter.accept(rem, 0.0D);
-                if (rem.isEmpty()) {
-                    this.playerRemainders.remove(playerId);
-                }
-            }
-            return;
-        }
-        MutablePlayerRemainders rem = this.playerRemainders.computeIfAbsent(playerId, ignored -> new MutablePlayerRemainders());
-        setter.accept(rem, sanitized);
-    }
-
-    private void updateEffectMapRemainder(
-        UUID playerId,
-        Holder<MobEffect> effect,
-        double value,
-        java.util.function.Function<MutablePlayerRemainders, Map<Holder<MobEffect>, Double>> mapGetter
-    ) {
-        double sanitized = sanitizeRemainder(value);
-        if (sanitized <= 0.0D) {
-            MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-            if (rem != null) {
-                mapGetter.apply(rem).remove(effect);
-                if (rem.isEmpty()) {
-                    this.playerRemainders.remove(playerId);
-                }
-            }
-            return;
-        }
-        MutablePlayerRemainders rem = this.playerRemainders.computeIfAbsent(playerId, ignored -> new MutablePlayerRemainders());
-        mapGetter.apply(rem).put(effect, sanitized);
+        this.remainders.setEffectTrigger(playerId, effect, value);
     }
 
     public void clearPlayerVitalRemainders(UUID playerId) {
-        MutablePlayerRemainders rem = this.playerRemainders.get(playerId);
-        if (rem != null) {
-            rem.damage = 0.0D;
-            rem.heal = 0.0D;
-            rem.absorption = 0.0D;
-            rem.healthBoost = 0.0D;
-            rem.infestedChanceScale = 1.0D;
-            if (rem.isEmpty()) {
-                this.playerRemainders.remove(playerId);
-            }
-        }
+        this.remainders.clearVital(playerId);
     }
 
     public void clearPlayerRemainders(UUID playerId) {
-        this.playerRemainders.remove(playerId);
+        this.remainders.clearPlayer(playerId);
     }
 
     public void clearAllPlayerRemainders() {
-        this.playerRemainders.clear();
+        this.remainders.clearAll();
     }
 
     public void clearAllEffectRemainders() {
-        Iterator<Map.Entry<UUID, MutablePlayerRemainders>> iterator = this.playerRemainders.entrySet().iterator();
-        while (iterator.hasNext()) {
-            MutablePlayerRemainders rem = iterator.next().getValue();
-            rem.effectDurations.clear();
-            rem.effectTriggers.clear();
-            if (rem.isEmpty()) {
-                iterator.remove();
-            }
-        }
+        this.remainders.clearAllEffects();
     }
 
     public void clearPrimaryEffectTickers() {
-        this.primaryEffectTickers.clear();
+        this.tickState.clearPrimaryEffectTickers();
     }
 
     public void addPendingSyncDrop(ItemStack stack) {
@@ -1259,65 +767,43 @@ public final class HiveMind {
     }
 
     public void resetTickClaims() {
-        this.lastFoodTickGameTime = -1L;
-        this.lastPeacefulRegenTickGameTime = -1L;
-        this.lastEnvironmentTickGameTime = -1L;
-        this.lastFreezeIncrementGameTime = -1L;
-        this.hazardWindows.clear();
-        this.anyMemberUnderwater = false;
-        this.primaryEffectTickers.clear();
+        this.tickState.resetAll();
     }
 
-    public HazardWindowState getOrCreateHazardWindow(HazardCapCategory category) {
-        return this.hazardWindows.computeIfAbsent(category, ignored -> new HazardWindowState());
+    public HiveTickState.HazardWindowState getOrCreateHazardWindow(HiveTickState.HazardCapCategory category) {
+        return this.tickState.getOrCreateHazardWindow(category);
     }
 
-    public @Nullable HazardWindowState getHazardWindowIfPresent(HazardCapCategory category) {
-        return this.hazardWindows.get(category);
+    public HiveTickState.@Nullable HazardWindowState getHazardWindowIfPresent(HiveTickState.HazardCapCategory category) {
+        return this.tickState.getHazardWindowIfPresent(category);
     }
 
     public void clearHazardWindows() {
-        this.hazardWindows.clear();
+        this.tickState.clearHazardWindows();
     }
 
     public boolean tryClaimFoodTick(long gameTime) {
-        if (this.lastFoodTickGameTime == gameTime) {
-            return false;
-        }
-        this.lastFoodTickGameTime = gameTime;
-        return true;
+        return this.tickState.tryClaimFoodTick(gameTime);
     }
 
     public boolean tryClaimPeacefulRegenTick(long gameTime) {
-        if (this.lastPeacefulRegenTickGameTime == gameTime) {
-            return false;
-        }
-        this.lastPeacefulRegenTickGameTime = gameTime;
-        return true;
+        return this.tickState.tryClaimPeacefulRegenTick(gameTime);
     }
 
     public boolean isAnyMemberUnderwater() {
-        return this.anyMemberUnderwater;
+        return this.tickState.isAnyMemberUnderwater();
     }
 
     public void setAnyMemberUnderwater(boolean anyMemberUnderwater) {
-        this.anyMemberUnderwater = anyMemberUnderwater;
+        this.tickState.setAnyMemberUnderwater(anyMemberUnderwater);
     }
 
     public boolean tryClaimEnvironmentTick(long gameTime) {
-        if (this.lastEnvironmentTickGameTime == gameTime) {
-            return false;
-        }
-        this.lastEnvironmentTickGameTime = gameTime;
-        return true;
+        return this.tickState.tryClaimEnvironmentTick(gameTime);
     }
 
     public boolean tryClaimFreezeIncrement(long gameTime) {
-        if (this.lastFreezeIncrementGameTime == gameTime) {
-            return false;
-        }
-        this.lastFreezeIncrementGameTime = gameTime;
-        return true;
+        return this.tickState.tryClaimFreezeIncrement(gameTime);
     }
 
     public boolean isPrimaryEffectTicker(
@@ -1326,26 +812,6 @@ public final class HiveMind {
         long gameTime,
         List<ServerPlayer> eligibleMembers
     ) {
-        EffectTickClaim claim = this.primaryEffectTickers.get(effectHolder);
-        boolean chosenStillEligible = false;
-        if (claim != null && claim.gameTime() == gameTime && claim.tickerUuid() != null) {
-            for (ServerPlayer member : eligibleMembers) {
-                if (member.getUUID().equals(claim.tickerUuid())) {
-                    chosenStillEligible = true;
-                    break;
-                }
-            }
-        }
-        if (!chosenStillEligible) {
-            UUID chosen = null;
-            for (ServerPlayer member : eligibleMembers) {
-                if (chosen == null || member.getUUID().compareTo(chosen) < 0) {
-                    chosen = member.getUUID();
-                }
-            }
-            claim = new EffectTickClaim(gameTime, chosen);
-            this.primaryEffectTickers.put(effectHolder, claim);
-        }
-        return player.getUUID().equals(claim.tickerUuid());
+        return this.tickState.isPrimaryEffectTicker(player.getUUID(), effectHolder, gameTime, eligibleMembers);
     }
 }

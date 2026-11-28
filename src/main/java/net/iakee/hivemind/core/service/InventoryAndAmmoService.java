@@ -529,9 +529,13 @@ public final class InventoryAndAmmoService {
         if (inventorySlot < 0) {
             return;
         }
-        this.ctx.lastSentInventoryStacks()
-            .computeIfAbsent(player.getUUID(), ignored -> new HashMap<>())
-            .put(inventorySlot, stack.copy());
+        Map<Integer, ItemStack> slots = this.ctx.lastSentInventoryStacks()
+            .computeIfAbsent(player.getUUID(), ignored -> new HashMap<>());
+        ItemStack existing = slots.get(inventorySlot);
+        if (existing != null && ItemStack.matches(existing, stack)) {
+            return;
+        }
+        slots.put(inventorySlot, stack.isEmpty() ? ItemStack.EMPTY : stack.copy());
     }
 
     private ItemStack getLastSentSlotStack(ServerPlayer player, int inventorySlot, ItemStack fallback) {

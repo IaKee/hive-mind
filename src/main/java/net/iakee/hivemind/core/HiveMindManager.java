@@ -1,8 +1,8 @@
 package net.iakee.hivemind.core;
 
 import net.iakee.hivemind.config.HiveMindConfig;
-import net.iakee.hivemind.core.service.ProgressionAndSocialService;
-import net.iakee.hivemind.core.service.TeamLifecycleService;
+import net.iakee.hivemind.core.service.HiveCleanupService;
+import net.iakee.hivemind.core.service.SocialEntityService;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Holder;
@@ -335,23 +335,23 @@ public final class HiveMindManager {
         }
     }
 
-    public static TeamLifecycleService.CleanupReport inspectCleanup(
+    public static HiveCleanupService.CleanupReport inspectCleanup(
         MinecraftServer server,
         int orphanRetentionDays,
         int inactiveRetentionDays
     ) {
         return HiveMindCoordinator.getOrCreate(server)
-            .teamLifecycle()
+            .hiveCleanup()
             .inspectCleanup(orphanRetentionDays, inactiveRetentionDays);
     }
 
-    public static TeamLifecycleService.CleanupReport executeCleanup(
+    public static HiveCleanupService.CleanupReport executeCleanup(
         MinecraftServer server,
         int orphanRetentionDays,
         int inactiveRetentionDays
     ) {
         return HiveMindCoordinator.getOrCreate(server)
-            .teamLifecycle()
+            .hiveCleanup()
             .executeCleanup(orphanRetentionDays, inactiveRetentionDays);
     }
 
@@ -548,137 +548,137 @@ public final class HiveMindManager {
 
     public static float scaleFoodExhaustion(ServerPlayer player, float rawAmount) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator != null ? coordinator.vitalsAndDamage().scaleFoodExhaustion(player, rawAmount) : rawAmount;
+        return coordinator != null ? coordinator.sharedVitals().scaleFoodExhaustion(player, rawAmount) : rawAmount;
     }
 
     public static boolean shouldTickFood(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator == null || coordinator.vitalsAndDamage().shouldTickFood(player);
+        return coordinator == null || coordinator.sharedVitals().shouldTickFood(player);
     }
 
     public static boolean isPrimaryPeacefulRegenMember(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator == null || coordinator.vitalsAndDamage().isPrimaryPeacefulRegenMember(player);
+        return coordinator == null || coordinator.sharedVitals().isPrimaryPeacefulRegenMember(player);
     }
 
     public static boolean shouldRunPeacefulRegen(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator == null || coordinator.vitalsAndDamage().shouldRunPeacefulRegen(player);
+        return coordinator == null || coordinator.sharedVitals().shouldRunPeacefulRegen(player);
     }
 
     public static boolean beginPeacefulRegenTick(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator != null && coordinator.vitalsAndDamage().beginPeacefulRegenTick(player);
+        return coordinator != null && coordinator.sharedVitals().beginPeacefulRegenTick(player);
     }
 
     public static void endPeacefulRegenTick(ServerPlayer player, boolean restoreSuppress) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().endPeacefulRegenTick(restoreSuppress);
+            coordinator.sharedVitals().endPeacefulRegenTick(restoreSuppress);
         }
     }
 
     public static boolean shouldApplyPeacefulFoodRegen(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator == null || coordinator.vitalsAndDamage().shouldApplyPeacefulFoodRegen(player);
+        return coordinator == null || coordinator.sharedVitals().shouldApplyPeacefulFoodRegen(player);
     }
 
     public static boolean shouldSuppressDuplicateHazardHurt(LivingEntity entity, DamageSource source, float damage) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
-        return coordinator != null && coordinator.vitalsAndDamage().shouldSuppressDuplicateHazardHurt(entity, source, damage);
+        return coordinator != null && coordinator.damageAndKnockback().shouldSuppressDuplicateHazardHurt(entity, source, damage);
     }
 
     public static float adjustHazardDamage(LivingEntity entity, DamageSource source, float damage) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
-        return coordinator != null ? coordinator.vitalsAndDamage().adjustHazardDamage(entity, source, damage) : damage;
+        return coordinator != null ? coordinator.damageAndKnockback().adjustHazardDamage(entity, source, damage) : damage;
     }
 
     public static void recordHazardHurtIfApplicable(LivingEntity entity, DamageSource source, float preCooldownDamage) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().recordHazardHurtIfApplicable(entity, source, preCooldownDamage);
+            coordinator.damageAndKnockback().recordHazardHurtIfApplicable(entity, source, preCooldownDamage);
         }
     }
 
     public static void onHealthChanged(LivingEntity entity) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onHealthChanged(entity);
+            coordinator.sharedVitals().onHealthChanged(entity);
         }
     }
 
     public static void onAbsorptionChanged(LivingEntity entity) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onAbsorptionChanged(entity);
+            coordinator.sharedVitals().onAbsorptionChanged(entity);
         }
     }
 
     public static void onPlayerHealed(LivingEntity entity, float healedAmount) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onPlayerHealed(entity, healedAmount);
+            coordinator.sharedVitals().onPlayerHealed(entity, healedAmount);
         }
     }
 
     public static void onAfterDamage(LivingEntity entity, DamageSource source, float baseDamageTaken, float damageTaken, boolean blocked) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onAfterDamage(entity, source, baseDamageTaken, damageTaken, blocked);
+            coordinator.damageAndKnockback().onAfterDamage(entity, source, baseDamageTaken, damageTaken, blocked);
         }
     }
 
     public static void onPlayerActuallyHurt(ServerPlayer victim, DamageSource source, float damageTaken) {
         HiveMindCoordinator coordinator = coordinatorForEntity(victim);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onPlayerActuallyHurt(victim, source, damageTaken);
+            coordinator.damageAndKnockback().onPlayerActuallyHurt(victim, source, damageTaken);
         }
     }
 
     public static void onPlayerConsumedFood(ServerPlayer eater, ItemStack foodItem, int recoveredFoodPoints) {
         HiveMindCoordinator coordinator = coordinatorForEntity(eater);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onPlayerConsumedFood(eater, foodItem, recoveredFoodPoints);
+            coordinator.sharedVitals().onPlayerConsumedFood(eater, foodItem, recoveredFoodPoints);
         }
     }
 
     public static void onEnderPearlTeleport(ServerPlayer source, ServerLevel targetLevel, Vec3 targetPos) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().onEnderPearlTeleport(source, targetLevel, targetPos);
+            coordinator.teleport().onEnderPearlTeleport(source, targetLevel, targetPos);
         }
     }
 
     public static void onPortalTeleport(ServerPlayer source, TeleportTransition sourceTransition) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().onPortalTeleport(source, sourceTransition);
+            coordinator.teleport().onPortalTeleport(source, sourceTransition);
         }
     }
 
     public static void onEndCreditsPortalTriggered(ServerPlayer source) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().onEndCreditsPortalTriggered(source);
+            coordinator.teleport().onEndCreditsPortalTriggered(source);
         }
     }
 
     public static void pushActiveMobSoundSource(Mob mob) {
         HiveMindCoordinator coordinator = coordinatorForEntity(mob);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().pushActiveMobSoundSource(mob);
+            coordinator.audioSync().pushActiveMobSoundSource(mob);
         }
     }
 
     public static void popActiveMobSoundSource(Mob mob) {
         HiveMindCoordinator coordinator = coordinatorForEntity(mob);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().popActiveMobSoundSource();
+            coordinator.audioSync().popActiveMobSoundSource();
         }
     }
 
     public static @Nullable Mob peekActiveMobSoundSource(ServerLevel level) {
-        return HiveMindCoordinator.getOrCreate(level.getServer()).teleportAndAudio().peekActiveMobSoundSource();
+        return HiveMindCoordinator.getOrCreate(level.getServer()).audioSync().peekActiveMobSoundSource();
     }
 
     public static void onMobSoundEmitted(
@@ -692,28 +692,28 @@ public final class HiveMindManager {
         long seed
     ) {
         HiveMindCoordinator.getOrCreate(level.getServer())
-            .teleportAndAudio()
+            .audioSync()
             .onMobSoundEmitted(level, except, mobPos, sound, source, volume, pitch, seed);
     }
 
     public static void beginItemBreakHook(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().beginItemBreakHook();
+            coordinator.audioSync().beginItemBreakHook();
         }
     }
 
     public static void onPlayerEquippedItemBroken(ServerPlayer source, ItemStack brokenItem, net.minecraft.world.entity.EquipmentSlot inSlot) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().onPlayerEquippedItemBroken(source, brokenItem, inSlot);
+            coordinator.audioSync().onPlayerEquippedItemBroken(source, brokenItem, inSlot);
         }
     }
 
     public static void endItemBreakHook(ServerPlayer player, ItemStack brokenItem) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().endItemBreakHook(player, brokenItem);
+            coordinator.audioSync().endItemBreakHook(player, brokenItem);
         }
     }
 
@@ -727,21 +727,21 @@ public final class HiveMindManager {
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.teleportAndAudio().onCaveSoundEmitted(source, soundId, offsetX, offsetY, offsetZ, seed);
+            coordinator.audioSync().onCaveSoundEmitted(source, soundId, offsetX, offsetY, offsetZ, seed);
         }
     }
 
     public static void onPlayerStartedSleeping(ServerPlayer source) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onPlayerStartedSleeping(source);
+            coordinator.groundSleep().onPlayerStartedSleeping(source);
         }
     }
 
     public static void onPlayerStoppedSleeping(ServerPlayer source, boolean forcefulWakeUp, boolean updateLevelList) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onPlayerStoppedSleeping(source, forcefulWakeUp, updateLevelList);
+            coordinator.groundSleep().onPlayerStoppedSleeping(source, forcefulWakeUp, updateLevelList);
         }
     }
 
@@ -756,40 +756,40 @@ public final class HiveMindManager {
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         if (coordinator != null) {
-            coordinator.vitalsAndDamage().onPlayerKnockback(entity, rawPower, appliedXd, appliedZd, source, damage, comesFromEffect);
+            coordinator.damageAndKnockback().onPlayerKnockback(entity, rawPower, appliedXd, appliedZd, source, damage, comesFromEffect);
         }
     }
 
     public static void onExplosionKnockback(ServerLevel level, Map<Player, Vec3> hitPlayers) {
-        HiveMindCoordinator.getOrCreate(level.getServer()).vitalsAndDamage().onExplosionKnockback(level, hitPlayers);
+        HiveMindCoordinator.getOrCreate(level.getServer()).damageAndKnockback().onExplosionKnockback(level, hitPlayers);
     }
 
     public static int scaleExperiencePoints(ServerPlayer player, int rawPoints) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator != null ? coordinator.progressionAndSocial().scaleExperiencePoints(player, rawPoints) : rawPoints;
+        return coordinator != null ? coordinator.progression().scaleExperiencePoints(player, rawPoints) : rawPoints;
     }
 
     public static int scaleExperienceLevels(ServerPlayer player, int rawLevels) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator != null ? coordinator.progressionAndSocial().scaleExperienceLevels(player, rawLevels) : rawLevels;
+        return coordinator != null ? coordinator.progression().scaleExperienceLevels(player, rawLevels) : rawLevels;
     }
 
     public static void onExperienceChanged(ServerPlayer source) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onExperienceChanged(source);
+            coordinator.progression().onExperienceChanged(source);
         }
     }
 
     public static int getEnchantmentSeed(ServerPlayer player) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
-        return coordinator != null ? coordinator.progressionAndSocial().getEnchantmentSeed(player) : 0;
+        return coordinator != null ? coordinator.progression().getEnchantmentSeed(player) : 0;
     }
 
     public static void onEnchantmentPerformed(ServerPlayer source) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onEnchantmentPerformed(source);
+            coordinator.progression().onEnchantmentPerformed(source);
         }
     }
 
@@ -800,57 +800,57 @@ public final class HiveMindManager {
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onRespawnPositionChanged(source, respawnConfig, showMessage);
+            coordinator.progression().onRespawnPositionChanged(source, respawnConfig, showMessage);
         }
     }
 
     public static void onAdvancementAwarded(ServerPlayer source, AdvancementHolder holder, String criterion) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onAdvancementAwarded(source, holder, criterion);
+            coordinator.progression().onAdvancementAwarded(source, holder, criterion);
         }
     }
 
     public static void onAdvancementRevoked(ServerPlayer source, AdvancementHolder holder, String criterion) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onAdvancementRevoked(source, holder, criterion);
+            coordinator.progression().onAdvancementRevoked(source, holder, criterion);
         }
     }
 
     public static void onRecipesAdded(ServerPlayer source, Collection<RecipeHolder<?>> recipes) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onRecipesAdded(source, recipes);
+            coordinator.progression().onRecipesAdded(source, recipes);
         }
     }
 
     public static void onRecipesRemoved(ServerPlayer source, Collection<RecipeHolder<?>> recipes) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
-            coordinator.progressionAndSocial().onRecipesRemoved(source, recipes);
+            coordinator.progression().onRecipesRemoved(source, recipes);
         }
     }
 
     public static UUID getHiveReputationUuid(String hiveId) {
-        return ProgressionAndSocialService.getHiveReputationUuid(hiveId);
+        return SocialEntityService.getHiveReputationUuid(hiveId);
     }
 
     public static UUID resolveReputationTargetUuid(@Nullable Entity entity, UUID fallback) {
         HiveMindCoordinator coordinator = coordinatorForEntity(entity);
         return coordinator != null
-            ? coordinator.progressionAndSocial().resolveReputationTargetUuid(entity, fallback)
+            ? coordinator.socialEntity().resolveReputationTargetUuid(entity, fallback)
             : fallback;
     }
 
     public static boolean areSameHive(@Nullable Entity first, @Nullable Entity second) {
         HiveMindCoordinator coordinator = coordinatorForEntity(first);
-        return coordinator != null && coordinator.progressionAndSocial().areSameHive(first, second);
+        return coordinator != null && coordinator.socialEntity().areSameHive(first, second);
     }
 
     public static void applyOfflineZombieVillagerCure(MinecraftServer server, UUID starterUuid, Villager villager) {
         HiveMindCoordinator.getOrCreate(server)
-            .progressionAndSocial()
+            .socialEntity()
             .applyOfflineZombieVillagerCure(starterUuid, villager);
     }
 
@@ -897,7 +897,7 @@ public final class HiveMindManager {
 
     public static boolean shouldPreventPetAttack(LivingEntity attacker, @Nullable LivingEntity target) {
         HiveMindCoordinator coordinator = coordinatorForEntity(attacker);
-        return coordinator != null && coordinator.progressionAndSocial().shouldPreventPetAttack(attacker, target);
+        return coordinator != null && coordinator.socialEntity().shouldPreventPetAttack(attacker, target);
     }
 
     public static boolean shouldSuppressDeathInventoryDrop(Player player) {

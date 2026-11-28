@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HiveMindConfigTest {
@@ -197,5 +199,34 @@ class HiveMindConfigTest {
         assertEquals(100, HiveMindConfig.getAffinityPercent());
         assertTrue(HiveMindConfig.isSyncHotbarEnabled());
         assertTrue(HiveMindConfig.isSharedKnockbackEnabled());
+    }
+
+    @Test
+    void isolatedStoresDoNotShareMutableStateAndReuseImmutableSnapshots() {
+        HiveMindConfigStore storeA = new HiveMindConfigStore(this.tempDir.resolve("store-a.properties"));
+        HiveMindConfigStore storeB = new HiveMindConfigStore(this.tempDir.resolve("store-b.properties"));
+
+        assertTrue(storeA.setAffinityPercent(35));
+        assertTrue(storeA.setBooleanSetting(HiveMindConfig.KEY_SHARED_KNOCKBACK, false));
+        assertTrue(storeB.setAffinityPercent(80));
+
+        assertEquals(35, storeA.toHiveSettings().affinity());
+        assertFalse(storeA.toHiveSettings().sharedKnockback());
+        assertEquals(80, storeB.toHiveSettings().affinity());
+        assertTrue(storeB.toHiveSettings().sharedKnockback());
+        assertEquals(100, HiveMindConfig.getAffinityPercent());
+
+        HiveSettings snap1 = storeA.toHiveSettings();
+        HiveSettings snap2 = storeA.toHiveSettings();
+        assertSame(snap1, snap2, "Unchanged store must return the cached immutable HiveSettings without allocation");
+
+        HiveMindConfig.SlotSyncState slotSnap1 = storeA.getSlotSyncState();
+        HiveMindConfig.SlotSyncState slotSnap2 = storeA.getSlotSyncState();
+        assertSame(slotSnap1, slotSnap2, "Unchanged store must return cached SlotSyncState without allocation");
+
+        assertTrue(storeA.setBooleanSettingWithTransition(HiveMindConfig.KEY_SYNC_HOTBAR, false, nextSlots ->
+            assertFalse(nextSlots.syncHotbar())
+        ));
+        assertNotEquals(snap1, storeA.toHiveSettings());
     }
 }

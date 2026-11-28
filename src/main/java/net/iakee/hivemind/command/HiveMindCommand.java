@@ -11,7 +11,7 @@ import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.core.HiveMindLang;
-import net.iakee.hivemind.core.service.TeamLifecycleService;
+import net.iakee.hivemind.core.service.HiveCleanupService;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -135,16 +135,16 @@ public final class HiveMindCommand {
                             .executes(context -> executeCleanup(
                                 context,
                                 true,
-                                TeamLifecycleService.DEFAULT_ORPHAN_RETENTION_DAYS,
-                                TeamLifecycleService.DEFAULT_INACTIVE_RETENTION_DAYS
+                                HiveCleanupService.DEFAULT_ORPHAN_RETENTION_DAYS,
+                                HiveCleanupService.DEFAULT_INACTIVE_RETENTION_DAYS
                             ))
                             .then(
                                 Commands.literal("dry-run")
                                     .executes(context -> executeCleanup(
                                         context,
                                         true,
-                                        TeamLifecycleService.DEFAULT_ORPHAN_RETENTION_DAYS,
-                                        TeamLifecycleService.DEFAULT_INACTIVE_RETENTION_DAYS
+                                        HiveCleanupService.DEFAULT_ORPHAN_RETENTION_DAYS,
+                                        HiveCleanupService.DEFAULT_INACTIVE_RETENTION_DAYS
                                     ))
                                     .then(
                                         Commands.argument("retentionDays", IntegerArgumentType.integer(0, 36500))
@@ -159,8 +159,8 @@ public final class HiveMindCommand {
                                     .executes(context -> executeCleanup(
                                         context,
                                         false,
-                                        TeamLifecycleService.DEFAULT_ORPHAN_RETENTION_DAYS,
-                                        TeamLifecycleService.DEFAULT_INACTIVE_RETENTION_DAYS
+                                        HiveCleanupService.DEFAULT_ORPHAN_RETENTION_DAYS,
+                                        HiveCleanupService.DEFAULT_INACTIVE_RETENTION_DAYS
                                     ))
                                     .then(
                                         Commands.argument("retentionDays", IntegerArgumentType.integer(0, 36500))
@@ -613,7 +613,7 @@ public final class HiveMindCommand {
         int inactiveRetentionDays
     ) {
         MinecraftServer server = context.getSource().getServer();
-        TeamLifecycleService.CleanupReport report = dryRun
+        HiveCleanupService.CleanupReport report = dryRun
             ? HiveMindManager.inspectCleanup(server, orphanRetentionDays, inactiveRetentionDays)
             : HiveMindManager.executeCleanup(server, orphanRetentionDays, inactiveRetentionDays);
 

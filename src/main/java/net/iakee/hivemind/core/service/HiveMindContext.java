@@ -12,13 +12,18 @@ import java.util.UUID;
  */
 public interface HiveMindContext extends
     HiveMindContexts.TeamLifecycle,
+    HiveMindContexts.HiveCleanup,
     HiveMindContexts.InventoryAmmo,
     HiveMindContexts.EffectSync,
-    HiveMindContexts.VitalsDamage,
+    HiveMindContexts.SharedVitals,
+    HiveMindContexts.DamageAndKnockback,
     HiveMindContexts.EnvironmentSync,
-    HiveMindContexts.ProgressionSocial,
+    HiveMindContexts.Progression,
+    HiveMindContexts.GroundSleep,
+    HiveMindContexts.SocialEntity,
     HiveMindContexts.DeathCascade,
-    HiveMindContexts.TeleportAudio {
+    HiveMindContexts.Teleport,
+    HiveMindContexts.AudioSync {
 
     double FRACTIONAL_EPSILON = HiveMindContexts.FRACTIONAL_EPSILON;
 
@@ -28,11 +33,21 @@ public interface HiveMindContext extends
 
     Set<ServerPlayer> attachedPlayers();
 
-    VitalsAndDamageService vitalsAndDamage();
+    SharedVitalsService sharedVitals();
 
-    ProgressionAndSocialService progressionAndSocial();
+    DamageAndKnockbackService damageAndKnockback();
+
+    ProgressionService progression();
+
+    GroundSleepService groundSleep();
+
+    SocialEntityService socialEntity();
 
     DeathCascadeService deathCascade();
 
-    TeleportAndAudioService teleportAndAudio();
+    TeleportService teleport();
+
+    AudioSyncService audioSync();
+
+    HiveCleanupService hiveCleanup();
 }

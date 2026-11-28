@@ -1,6 +1,7 @@
 package net.iakee.hivemind.core.service;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveMindConfigStore;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
 import net.minecraft.core.Holder;
@@ -48,6 +49,11 @@ public final class HiveMindContexts {
         List<ServerPlayer> getAliveMembers(String hiveId);
     }
 
+    /**
+     * Contract for {@link InventoryAndAmmoService}: shared inventory/equipment broadcasts, per-player
+     * last-sent slot cache, held-item deferrals and authoritative ammo reservations while an item is in use.
+     * Invariant: reservations and last-sent stacks are keyed by player UUID and cleared on detach.
+     */
     public interface InventoryAmmo extends HiveLookup {
         MinecraftServer server();
 
@@ -66,6 +72,11 @@ public final class HiveMindContexts {
         void setLastAppliedSlotSync(HiveMindConfig.SlotSyncState state);
     }
 
+    /**
+     * Contract for {@link EffectSyncService}: canonical hive effect state, affinity-replicated coarse effects,
+     * translucency sync and splash-potion impact tracking. Guards {@code syncingEffects} and the vitals-cascade
+     * suppression flags so effect propagation never re-enters itself.
+     */
     public interface EffectSync extends HiveLookup {
         MinecraftServer server();
 
@@ -101,10 +112,15 @@ public final class HiveMindContexts {
 
         void setActivePeriodicDotEffect(@Nullable Holder<MobEffect> effect);
 
-        ProgressionAndSocialService progressionAndSocial();
+        SocialEntityService socialEntity();
     }
 
-    public interface VitalsDamage extends HiveLookup {
+    /**
+     * Contract for {@link SharedVitalsService}: health, absorption, healing remainders, weighted hunger and
+     * peaceful-regeneration election. Reads (but never owns) the damage/death guards so vitals sync stays
+     * silent while damage propagation or a death cascade is in progress.
+     */
+    public interface SharedVitals extends HiveLookup {
         MinecraftServer server();
 
         HiveMindData data();
@@ -115,6 +131,33 @@ public final class HiveMindContexts {
 
         int getHungerScaleDenominator(String hiveId);
 
+        boolean isSyncingHealth();
+
+        void setSyncingHealth(boolean syncing);
+
+        boolean isSyncingAffinityDamage();
+
+        boolean isSuppressAffinityVitalsCascade();
+
+        void setSuppressAffinityVitalsCascade(boolean suppress);
+
+        boolean isApplyingUnscaledHungerEffect();
+
+        boolean isCascadingDeath();
+    }
+
+    /**
+     * Contract for {@link DamageAndKnockbackService}: hazard cap windows, affinity-scaled damage propagation,
+     * death-message attribution and shared knockback. Owns the {@code syncingAffinityDamage} and
+     * {@code syncingKnockback} re-entrancy guards; delegates lethal outcomes to {@link DeathCascadeService}.
+     */
+    public interface DamageAndKnockback extends HiveLookup {
+        MinecraftServer server();
+
+        HiveMindData data();
+
+        @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
+
         Map<UUID, List<PendingDamageContribution>> pendingDamageSources();
 
         Map<UUID, Component> pendingDeathMessages();
@@ -123,17 +166,11 @@ public final class HiveMindContexts {
 
         boolean isSyncingHealth();
 
-        void setSyncingHealth(boolean syncing);
-
         boolean isSyncingAffinityDamage();
 
         void setSyncingAffinityDamage(boolean syncing);
 
         boolean isSuppressAffinityVitalsCascade();
-
-        void setSuppressAffinityVitalsCascade(boolean suppress);
-
-        boolean isApplyingUnscaledHungerEffect();
 
         boolean isSyncingKnockback();
 
@@ -144,6 +181,10 @@ public final class HiveMindContexts {
         DeathCascadeService deathCascade();
     }
 
+    /**
+     * Contract for {@link EnvironmentSyncService}: once-per-tick shared air, fire and freeze state.
+     * Owns the {@code syncingEnvironment} guard and hands environment-driven effects to {@link EffectSyncService}.
+     */
     public interface EnvironmentSync extends HiveLookup {
         MinecraftServer server();
 
@@ -160,12 +201,12 @@ public final class HiveMindContexts {
         EffectSyncService effectSync();
     }
 
-    public interface ProgressionSocial extends HiveLookup {
-        MinecraftServer server();
-
+    /**
+     * Contract for {@link ProgressionService}: weighted XP, enchantment seed, respawn point, advancements and
+     * recipes. Each domain owns its own {@code syncing*} guard so a broadcast never echoes back to its source.
+     */
+    public interface Progression extends HiveLookup {
         HiveMindData data();
-
-        @Nullable String getKnownHiveId(UUID playerId);
 
         @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
 
@@ -188,12 +229,35 @@ public final class HiveMindContexts {
         boolean isSyncingRespawn();
 
         void setSyncingRespawn(boolean syncing);
+    }
 
+    /**
+     * Contract for {@link GroundSleepService}: collective sleep/wake of online members, guarded by
+     * {@code syncingGroupSleep} so waking one member does not recursively wake the group again.
+     */
+    public interface GroundSleep extends HiveLookup {
         boolean isSyncingGroupSleep();
 
         void setSyncingGroupSleep(boolean syncing);
     }
 
+    /**
+     * Contract for {@link SocialEntityService}: hive-scoped villager reputation, offline zombie-villager cure credit
+     * and friendly-pet targeting. Uses the last known hive of offline players, so it never requires them online.
+     */
+    public interface SocialEntity extends HiveLookup {
+        MinecraftServer server();
+
+        HiveMindData data();
+
+        @Nullable String getKnownHiveId(UUID playerId);
+    }
+
+    /**
+     * Contract for {@link DeathCascadeService}: linked deaths, group totems, canonical death loot and death chat.
+     * Owns {@code cascadingDeath}, {@code closingDeathContainer} and {@code handlingGroupTotem}; other services
+     * read {@code isCascadingDeath()} to stay inert while a cascade runs.
+     */
     public interface DeathCascade extends HiveLookup {
         HiveMindData data();
 
@@ -232,16 +296,28 @@ public final class HiveMindContexts {
         InventoryAndAmmoService inventoryAndAmmo();
     }
 
-    public interface TeleportAudio extends HiveLookup {
+    /**
+     * Contract for {@link TeleportService}: group ender-pearl, portal and End-credits teleports, guarded by
+     * {@code syncingGroupTeleport} and skipped entirely during a death cascade.
+     */
+    public interface Teleport extends HiveLookup {
         HiveMindData data();
-
-        Collection<String> getActiveHiveIds();
 
         boolean isCascadingDeath();
 
         boolean isSyncingGroupTeleport();
 
         void setSyncingGroupTeleport(boolean syncing);
+    }
+
+    /**
+     * Contract for {@link AudioSyncService}: per-tick mob-sound deduplication, thread-local mob-sound/item-break
+     * hook stacks and per-emitter cave-sound rate limiting. Holds no hive state of its own.
+     */
+    public interface AudioSync extends HiveLookup {
+        HiveMindData data();
+
+        Collection<String> getActiveHiveIds();
 
         Set<MobSoundDedupKey> recentMobSounds();
 
@@ -256,10 +332,29 @@ public final class HiveMindContexts {
         Map<UUID, Long> lastCaveSoundGameTimes();
     }
 
+    /**
+     * Contract for {@link HiveCleanupService}: read access needed to evaluate and remove orphaned/inactive team
+     * hives and stale personal states. Deliberately excludes attachment indexes so cleanup cannot mutate live sessions.
+     */
+    public interface HiveCleanup {
+        MinecraftServer server();
+
+        HiveMindData data();
+
+        List<ServerPlayer> getOnlineMembers(String hiveId);
+    }
+
+    /**
+     * Contract for {@link TeamLifecycleService}: player attach/detach, team-to-hive reconciliation, config
+     * (re)load transitions and per-player transient cleanup. Widest context by design, because joining, leaving
+     * or reloading must reset state owned by several other domains.
+     */
     public interface TeamLifecycle extends HiveLookup {
         MinecraftServer server();
 
         HiveMindData data();
+
+        HiveMindConfigStore configStore();
 
         @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
 
@@ -297,18 +392,6 @@ public final class HiveMindContexts {
 
         HiveMindConfig.SlotSyncState getLastAppliedSlotSync();
 
-        boolean isLastAppliedSyncEffects();
-
-        void setLastAppliedSyncEffects(boolean enabled);
-
-        boolean isLastAppliedSyncAdvancements();
-
-        void setLastAppliedSyncAdvancements(boolean enabled);
-
-        int getLastAppliedAffinityPercent();
-
-        void setLastAppliedAffinityPercent(int percent);
-
         void setSyncingHealth(boolean syncing);
 
         void setSyncingExperience(boolean syncing);
@@ -334,8 +417,6 @@ public final class HiveMindContexts {
         EffectSyncService effectSync();
 
         EnvironmentSyncService environmentSync();
-
-        ProgressionAndSocialService progressionAndSocial();
 
         HiveManagementService hiveManagement();
     }

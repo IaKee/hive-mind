@@ -1,16 +1,23 @@
 package net.iakee.hivemind.core;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveMindConfigStore;
+import net.iakee.hivemind.core.service.AudioSyncService;
+import net.iakee.hivemind.core.service.DamageAndKnockbackService;
 import net.iakee.hivemind.core.service.DeathCascadeService;
 import net.iakee.hivemind.core.service.EffectSyncService;
 import net.iakee.hivemind.core.service.EnvironmentSyncService;
+import net.iakee.hivemind.core.service.GroundSleepService;
+import net.iakee.hivemind.core.service.HiveCleanupService;
+import net.iakee.hivemind.core.service.HiveManagementService;
 import net.iakee.hivemind.core.service.HiveMindContext;
 import net.iakee.hivemind.core.service.HiveMindContexts.*;
 import net.iakee.hivemind.core.service.InventoryAndAmmoService;
-import net.iakee.hivemind.core.service.ProgressionAndSocialService;
+import net.iakee.hivemind.core.service.ProgressionService;
+import net.iakee.hivemind.core.service.SharedVitalsService;
+import net.iakee.hivemind.core.service.SocialEntityService;
 import net.iakee.hivemind.core.service.TeamLifecycleService;
-import net.iakee.hivemind.core.service.TeleportAndAudioService;
-import net.iakee.hivemind.core.service.VitalsAndDamageService;
+import net.iakee.hivemind.core.service.TeleportService;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -65,9 +72,6 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private @Nullable SplashImpactState splashImpact = null;
     private boolean pendingInvalidAffinityChatWarning = false;
     private HiveMindConfig.SlotSyncState lastAppliedSlotSync = HiveMindConfig.SlotSyncState.ALL_SYNCED;
-    private boolean lastAppliedSyncEffects = true;
-    private boolean lastAppliedSyncAdvancements = true;
-    private int lastAppliedAffinityPercent = HiveMindConfig.MAX_AFFINITY;
 
     private boolean syncingEffects = false;
     private boolean syncingHealth = false;
@@ -93,26 +97,36 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final Map<UUID, Set<String>> pendingInvites = new HashMap<>();
 
     private final TeamLifecycleService teamLifecycleService;
+    private final HiveCleanupService hiveCleanupService;
     private final InventoryAndAmmoService inventoryAndAmmoService;
     private final EffectSyncService effectSyncService;
-    private final VitalsAndDamageService vitalsAndDamageService;
+    private final SharedVitalsService sharedVitalsService;
+    private final DamageAndKnockbackService damageAndKnockbackService;
     private final EnvironmentSyncService environmentSyncService;
-    private final ProgressionAndSocialService progressionAndSocialService;
+    private final ProgressionService progressionService;
+    private final GroundSleepService groundSleepService;
+    private final SocialEntityService socialEntityService;
     private final DeathCascadeService deathCascadeService;
-    private final TeleportAndAudioService teleportAndAudioService;
-    private final net.iakee.hivemind.core.service.HiveManagementService hiveManagementService;
+    private final TeleportService teleportService;
+    private final AudioSyncService audioSyncService;
+    private final HiveManagementService hiveManagementService;
 
     private HiveMindCoordinator(MinecraftServer server) {
         this.server = server;
         this.teamLifecycleService = new TeamLifecycleService(this);
+        this.hiveCleanupService = new HiveCleanupService(this);
         this.inventoryAndAmmoService = new InventoryAndAmmoService(this);
         this.effectSyncService = new EffectSyncService(this);
-        this.vitalsAndDamageService = new VitalsAndDamageService(this);
+        this.sharedVitalsService = new SharedVitalsService(this);
+        this.damageAndKnockbackService = new DamageAndKnockbackService(this);
         this.environmentSyncService = new EnvironmentSyncService(this);
-        this.progressionAndSocialService = new ProgressionAndSocialService(this);
+        this.progressionService = new ProgressionService(this);
+        this.groundSleepService = new GroundSleepService(this);
+        this.socialEntityService = new SocialEntityService(this);
         this.deathCascadeService = new DeathCascadeService(this);
-        this.teleportAndAudioService = new TeleportAndAudioService(this);
-        this.hiveManagementService = new net.iakee.hivemind.core.service.HiveManagementService(this);
+        this.teleportService = new TeleportService(this);
+        this.audioSyncService = new AudioSyncService(this);
+        this.hiveManagementService = new HiveManagementService(this);
     }
 
     public static HiveMindCoordinator getOrCreate(MinecraftServer server) {
@@ -157,10 +171,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.recentMobSoundGameTime = Long.MIN_VALUE;
         this.splashImpact = null;
         this.pendingInvalidAffinityChatWarning = false;
-        this.lastAppliedSlotSync = HiveMindConfig.getSlotSyncState();
-        this.lastAppliedSyncEffects = HiveMindConfig.isSyncEffectsEnabled();
-        this.lastAppliedSyncAdvancements = HiveMindConfig.isSyncAdvancementsEnabled();
-        this.lastAppliedAffinityPercent = HiveMindConfig.getAffinityPercent();
+        this.lastAppliedSlotSync = configStore().getSlotSyncState();
         this.syncingEffects = false;
         this.syncingHealth = false;
         this.syncingAffinityDamage = false;
@@ -193,6 +204,13 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override
     public HiveMindData data() {
         return HiveMindData.get(this.server);
+    }
+
+    @Override
+    public HiveMindConfigStore configStore() {
+        // Same process-wide store read by HiveMind#effectiveSettings and the static HiveMindConfig facade,
+        // so lifecycle reloads and runtime reads can never diverge.
+        return HiveMindConfig.defaultStore();
     }
 
     @Override
@@ -337,12 +355,6 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public void setPendingInvalidAffinityChatWarning(boolean pending) { this.pendingInvalidAffinityChatWarning = pending; }
     @Override public HiveMindConfig.SlotSyncState getLastAppliedSlotSync() { return this.lastAppliedSlotSync; }
     @Override public void setLastAppliedSlotSync(HiveMindConfig.SlotSyncState state) { this.lastAppliedSlotSync = state; }
-    @Override public boolean isLastAppliedSyncEffects() { return this.lastAppliedSyncEffects; }
-    @Override public void setLastAppliedSyncEffects(boolean enabled) { this.lastAppliedSyncEffects = enabled; }
-    @Override public boolean isLastAppliedSyncAdvancements() { return this.lastAppliedSyncAdvancements; }
-    @Override public void setLastAppliedSyncAdvancements(boolean enabled) { this.lastAppliedSyncAdvancements = enabled; }
-    @Override public int getLastAppliedAffinityPercent() { return this.lastAppliedAffinityPercent; }
-    @Override public void setLastAppliedAffinityPercent(int percent) { this.lastAppliedAffinityPercent = percent; }
     @Override public boolean isSyncingEffects() { return this.syncingEffects; }
     @Override public void setSyncingEffects(boolean syncing) { this.syncingEffects = syncing; }
     @Override public boolean isSyncingHealth() { return this.syncingHealth; }
@@ -385,12 +397,17 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public Map<UUID, Set<String>> pendingInvites() { return this.pendingInvites; }
 
     @Override public TeamLifecycleService teamLifecycle() { return this.teamLifecycleService; }
+    @Override public HiveCleanupService hiveCleanup() { return this.hiveCleanupService; }
     @Override public InventoryAndAmmoService inventoryAndAmmo() { return this.inventoryAndAmmoService; }
     @Override public EffectSyncService effectSync() { return this.effectSyncService; }
-    @Override public VitalsAndDamageService vitalsAndDamage() { return this.vitalsAndDamageService; }
+    @Override public SharedVitalsService sharedVitals() { return this.sharedVitalsService; }
+    @Override public DamageAndKnockbackService damageAndKnockback() { return this.damageAndKnockbackService; }
     @Override public EnvironmentSyncService environmentSync() { return this.environmentSyncService; }
-    @Override public ProgressionAndSocialService progressionAndSocial() { return this.progressionAndSocialService; }
+    @Override public ProgressionService progression() { return this.progressionService; }
+    @Override public GroundSleepService groundSleep() { return this.groundSleepService; }
+    @Override public SocialEntityService socialEntity() { return this.socialEntityService; }
     @Override public DeathCascadeService deathCascade() { return this.deathCascadeService; }
-    @Override public TeleportAndAudioService teleportAndAudio() { return this.teleportAndAudioService; }
-    @Override public net.iakee.hivemind.core.service.HiveManagementService hiveManagement() { return this.hiveManagementService; }
+    @Override public TeleportService teleport() { return this.teleportService; }
+    @Override public AudioSyncService audioSync() { return this.audioSyncService; }
+    @Override public HiveManagementService hiveManagement() { return this.hiveManagementService; }
 }

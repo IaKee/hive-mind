@@ -45,13 +45,15 @@ import java.util.UUID;
 
 /**
  * Manages player attachment, active-hive indexing, scoreboard team synchronization,
- * activity metadata, and orphan/retention cleanup.
+ * runtime settings transitions, activity metadata, and end-of-tick sync dispatch.
+ *
+ * <p><strong>Scope &amp; invariants:</strong> Retention policy and destructive cleanup live in
+ * {@link HiveCleanupService}; this class keeps online-member indexes synchronized with
+ * scoreboard teams and re-applies hive state on join/respawn/config updates.
  */
 public final class TeamLifecycleService {
     private static final long POST_LOAD_SAFETY_DELAY_TICKS = 5L;
     private static final long ACTIVITY_TOUCH_INTERVAL_TICKS = 200L;
-    public static final int DEFAULT_ORPHAN_RETENTION_DAYS = 0;
-    public static final int DEFAULT_INACTIVE_RETENTION_DAYS = 30;
 
     private final HiveMindContexts.TeamLifecycle ctx;
     private final java.util.Set<UUID> joinAnnouncedPlayers = new java.util.HashSet<>();
@@ -60,139 +62,9 @@ public final class TeamLifecycleService {
         this.ctx = ctx;
     }
 
-    public record CleanupReport(
-        List<String> orphanedTeamHives,
-        List<String> inactiveEmptyTeamHives,
-        List<UUID> stalePersonalStates,
-        boolean dryRun
-    ) {
-        public int totalCount() {
-            return this.orphanedTeamHives.size()
-                + this.inactiveEmptyTeamHives.size()
-                + this.stalePersonalStates.size();
-        }
-    }
-
-    public static final class CleanupPolicy {
-        private static final long SECONDS_PER_DAY = 86_400L;
-
-        private CleanupPolicy() {
-        }
-
-        public static boolean isOrphanedTeamEligible(
-            HiveMind hive,
-            boolean teamMissingOnScoreboard,
-            boolean hasOnlineMembers,
-            long nowEpochSeconds,
-            int orphanRetentionDays
-        ) {
-            return isOrphanedTeamEligible(
-                hive.getId(),
-                hive.isOrphaned(),
-                hive.getOrphanedEpoch(),
-                hive.getLastActiveEpoch(),
-                teamMissingOnScoreboard,
-                hasOnlineMembers,
-                nowEpochSeconds,
-                orphanRetentionDays
-            );
-        }
-
-        public static boolean isOrphanedTeamEligible(
-            String hiveId,
-            boolean orphaned,
-            long orphanedEpoch,
-            long lastActiveEpoch,
-            boolean teamMissingOnScoreboard,
-            boolean hasOnlineMembers,
-            long nowEpochSeconds,
-            int orphanRetentionDays
-        ) {
-            if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX) || hasOnlineMembers) {
-                return false;
-            }
-            if (!orphaned && !teamMissingOnScoreboard) {
-                return false;
-            }
-            if (orphanRetentionDays <= 0) {
-                return true;
-            }
-            long refEpoch = orphanedEpoch > 0L ? orphanedEpoch : lastActiveEpoch;
-            return refEpoch > 0L && (nowEpochSeconds - refEpoch) >= (long) orphanRetentionDays * SECONDS_PER_DAY;
-        }
-
-        public static boolean isInactiveEmptyTeamEligible(
-            HiveMind hive,
-            @Nullable PlayerTeam scoreboardTeam,
-            boolean hasOnlineMembers,
-            long nowEpochSeconds,
-            int inactiveRetentionDays
-        ) {
-            return isInactiveEmptyTeamEligible(
-                hive.getId(),
-                hive.isOrphaned(),
-                hive.getLastActiveEpoch(),
-                scoreboardTeam != null,
-                scoreboardTeam != null && scoreboardTeam.getPlayers().isEmpty(),
-                hasOnlineMembers,
-                nowEpochSeconds,
-                inactiveRetentionDays
-            );
-        }
-
-        public static boolean isInactiveEmptyTeamEligible(
-            String hiveId,
-            boolean orphaned,
-            long lastActiveEpoch,
-            boolean scoreboardTeamExists,
-            boolean scoreboardTeamEmpty,
-            boolean hasOnlineMembers,
-            long nowEpochSeconds,
-            int inactiveRetentionDays
-        ) {
-            if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)
-                || hasOnlineMembers
-                || orphaned
-                || !scoreboardTeamExists
-                || !scoreboardTeamEmpty
-                || inactiveRetentionDays <= 0) {
-                return false;
-            }
-            return lastActiveEpoch > 0L && (nowEpochSeconds - lastActiveEpoch) >= (long) inactiveRetentionDays * SECONDS_PER_DAY;
-        }
-
-        public static boolean isPersonalStateEligible(
-            PersonalInventoryState state,
-            boolean isOnline,
-            long nowEpochSeconds,
-            int inactiveRetentionDays
-        ) {
-            return isPersonalStateEligible(state.isEmpty(), state.getLastActiveEpoch(), isOnline, nowEpochSeconds, inactiveRetentionDays);
-        }
-
-        public static boolean isPersonalStateEligible(
-            boolean empty,
-            long lastActiveEpoch,
-            boolean isOnline,
-            long nowEpochSeconds,
-            int inactiveRetentionDays
-        ) {
-            if (isOnline) {
-                return false;
-            }
-            if (empty) {
-                return true;
-            }
-            if (inactiveRetentionDays <= 0) {
-                return false;
-            }
-            return lastActiveEpoch > 0L && (nowEpochSeconds - lastActiveEpoch) >= (long) inactiveRetentionDays * SECONDS_PER_DAY;
-        }
-    }
-
     public void onServerStarted() {
-        HiveMindConfig.load();
-        boolean invalidPending = HiveMindConfig.consumeInvalidAffinityResetPending();
+        this.ctx.configStore().load();
+        boolean invalidPending = this.ctx.configStore().consumeInvalidAffinityResetPending();
         this.ctx.setPendingInvalidAffinityChatWarning(invalidPending);
         if (invalidPending) {
             HiveMindMod.LOGGER.warn("Invalid Hive Mind affinity setting detected in config; affinity was reset to 100%.");
@@ -690,7 +562,8 @@ public final class TeamLifecycleService {
     }
 
     public void onConfigChanged() {
-        HiveMindConfig.SlotSyncState currentSlotSync = HiveMindConfig.getSlotSyncState();
+        HiveSettings globalSettings = this.ctx.configStore().toHiveSettings();
+        HiveMindConfig.SlotSyncState currentSlotSync = globalSettings.slotSyncState();
         if (!this.ctx.getLastAppliedSlotSync().equals(currentSlotSync)) {
             this.ctx.inventoryAndAmmo().prepareSlotSyncTransition(
                 null,
@@ -701,12 +574,9 @@ public final class TeamLifecycleService {
         HiveMindData data = this.ctx.data();
         for (HiveMind hive : data.getAll()) {
             if (!hive.isCustomSettings()) {
-                applySettingsTransitionForHive(hive, null, HiveMindConfig.toHiveSettings());
+                applySettingsTransitionForHive(hive, null, globalSettings);
             }
         }
-        this.ctx.setLastAppliedSyncEffects(HiveMindConfig.isSyncEffectsEnabled());
-        this.ctx.setLastAppliedSyncAdvancements(HiveMindConfig.isSyncAdvancementsEnabled());
-        this.ctx.setLastAppliedAffinityPercent(HiveMindConfig.getAffinityPercent());
         for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {
             HiveMind hive = this.ctx.getHiveForPlayer(player);
             if (hive != null && !hive.isCustomSettings()) {
@@ -904,68 +774,5 @@ public final class TeamLifecycleService {
         }
         this.ctx.inventoryAndAmmo().flushDeferredHeldItemSyncs();
         this.ctx.effectSync().syncTranslucencyIfChanged();
-    }
-
-    public CleanupReport inspectCleanup(int orphanRetentionDays, int inactiveRetentionDays) {
-        return runCleanup(orphanRetentionDays, inactiveRetentionDays, true);
-    }
-
-    public CleanupReport executeCleanup(int orphanRetentionDays, int inactiveRetentionDays) {
-        return runCleanup(orphanRetentionDays, inactiveRetentionDays, false);
-    }
-
-    private CleanupReport runCleanup(int orphanRetentionDays, int inactiveRetentionDays, boolean dryRun) {
-        HiveMindData data = this.ctx.data();
-        MinecraftServer server = this.ctx.server();
-        ServerScoreboard scoreboard = server.getScoreboard();
-        long nowEpoch = Instant.now().getEpochSecond();
-
-        List<String> orphanedTargets = new ArrayList<>();
-        List<String> inactiveEmptyTargets = new ArrayList<>();
-        List<UUID> stalePersonalTargets = new ArrayList<>();
-
-        for (HiveMind hive : data.getAll()) {
-            String hiveId = hive.getId();
-            if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
-                continue;
-            }
-            boolean hasOnlineMembers = !this.ctx.getOnlineMembers(hiveId).isEmpty();
-            String teamName = hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
-            PlayerTeam scoreboardTeam = scoreboard.getPlayerTeam(teamName);
-            boolean missingTeam = scoreboardTeam == null;
-
-            if (CleanupPolicy.isOrphanedTeamEligible(hive, missingTeam, hasOnlineMembers, nowEpoch, orphanRetentionDays)) {
-                orphanedTargets.add(hiveId);
-            } else if (CleanupPolicy.isInactiveEmptyTeamEligible(hive, scoreboardTeam, hasOnlineMembers, nowEpoch, inactiveRetentionDays)) {
-                inactiveEmptyTargets.add(hiveId);
-            }
-        }
-
-        for (Map.Entry<UUID, PersonalInventoryState> entry : data.getPersonalInventoriesView().entrySet()) {
-            UUID playerId = entry.getKey();
-            boolean isOnline = server.getPlayerList().getPlayer(playerId) != null;
-            if (CleanupPolicy.isPersonalStateEligible(entry.getValue(), isOnline, nowEpoch, inactiveRetentionDays)) {
-                stalePersonalTargets.add(playerId);
-            }
-        }
-
-        if (!dryRun) {
-            for (String hiveId : orphanedTargets) {
-                data.removeHive(hiveId);
-            }
-            for (String hiveId : inactiveEmptyTargets) {
-                data.removeHive(hiveId);
-            }
-            for (UUID playerId : stalePersonalTargets) {
-                data.removePersonalState(playerId);
-            }
-        }
-
-        return new CleanupReport(
-            List.copyOf(orphanedTargets),
-            List.copyOf(inactiveEmptyTargets),
-            List.copyOf(stalePersonalTargets),
-            dryRun
-        );
     }
 }
