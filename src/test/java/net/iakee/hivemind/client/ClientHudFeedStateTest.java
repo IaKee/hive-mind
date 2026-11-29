@@ -95,4 +95,34 @@ class ClientHudFeedStateTest {
         assertEquals(0.0F, entry.alpha(), 1.0E-5F);
         assertEquals(-7.0F, entry.verticalOffsetPx(12.0F), 1.0E-5F);
     }
+
+    @Test
+    void pausedSnapshotsFreezeEntryAgesAcrossBothFeeds() throws InterruptedException {
+        ClientHudFeedState.pushDamage(new HiveMindDamageFeedPayload("Alice", DamageIconType.MELEE, 4.0F));
+        for (int i = 0; i < 6; i++) {
+            ClientHudFeedState.pushAir(new HiveMindAirFeedPayload("Peer" + i, i + 1));
+        }
+
+        // Initialize baseline timestamps via unpaused snapshot, then sleep briefly while paused
+        var damageInitial = ClientHudFeedState.snapshotDamageEntries(false);
+        var rightInitial = ClientHudFeedState.snapshotRightEntries(false);
+        assertEquals(1, damageInitial.size());
+        assertEquals(6, rightInitial.size());
+        long damageAgeBeforePause = damageInitial.getFirst().ageMs;
+        long rightAgeBeforePause = rightInitial.getFirst().ageMs;
+
+        Thread.sleep(25L);
+
+        var damagePaused = ClientHudFeedState.snapshotDamageEntries(true);
+        var rightPaused = ClientHudFeedState.snapshotRightEntries(true);
+        assertEquals(damageAgeBeforePause, damagePaused.getFirst().ageMs,
+            "Paused damage snapshot must not advance fade age");
+        assertEquals(rightAgeBeforePause, rightPaused.getFirst().ageMs,
+            "Paused right-feed snapshot must not advance fade age");
+        assertEquals(
+            ClientHudFeedState.FADE_IN_MS + ClientHudFeedState.HOLD_MS,
+            rightPaused.getLast().ageMs,
+            "Overflow entry beyond 5 visible rows must enter fade-out"
+        );
+    }
 }

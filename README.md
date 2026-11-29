@@ -126,6 +126,7 @@ O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/ser
 | `syncChestplate` | `true` | sincroniza peitoral |
 | `syncLeggings` | `true` | sincroniza calças |
 | `syncBoots` | `true` | sincroniza botas |
+| `sharedStorage` | `false` | abre baús, barris, Ender Chest, Shulker Box, funis e ejetores remotamente para todo o hive com sync anti-duplicação |
 
 > **Observação sobre desligamento de slots em runtime:** ao desativar a sincronização de qualquer slot da hotbar ou de equipamento em tempo real, o servidor cancela usos ativos da mão afetada, remove o item atualmente compartilhado e o dropa no mundo (junto ao operador ou membro prioritário do grupo, ou na fila do próximo login se o grupo estiver offline) antes de liberar os slots individuais — evitando duplicação entre integrantes.
 
@@ -253,7 +254,7 @@ Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapp
 ## Checklist de publicação
 
 - [x] Build reproduzido localmente com Java 25.
-- [x] 79 GameTests de servidor, 51 testes JUnit (19 classes) e Client GameTests (incluindo multiplayer dedicado) aprovados.
+- [x] 82 GameTests de servidor, 55 testes JUnit (20 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
 - [x] README de pré-publicação criado e atualizado.
 - [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
 - [x] URL do código-fonte verificada.

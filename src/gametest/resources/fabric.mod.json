@@ -23,6 +23,7 @@
     "fabric-client-gametest": [
       "net.iakee.hivemind.HiveMindClientGameTests",
       "net.iakee.hivemind.DedicatedServerMultiplayerGameTest",
+      "net.iakee.hivemind.HudTabAndAudioClientGameTest",
       "net.iakee.hivemind.HudDamageIconScreenshotGameTest",
       "net.iakee.hivemind.UiAndOnboardingScreenshotGameTest"
     ]

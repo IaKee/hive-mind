@@ -13,6 +13,7 @@ import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
 import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
 import net.iakee.hivemind.client.gui.HiveMindGroupListScreen;
+import net.iakee.hivemind.client.gui.HiveMindManageHiveScreen;
 import net.iakee.hivemind.client.gui.PasswordEditBox;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
@@ -23,6 +24,7 @@ import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ComponentPath;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -30,11 +32,17 @@ import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.OptionsList;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.narration.NarratedElementType;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.gui.narration.NarrationThunk;
+import net.minecraft.client.gui.narration.NarrationTrigger;
+import net.minecraft.client.gui.navigation.FocusNavigationEvent;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -69,9 +77,19 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
         try {
             HiveMindConfig.resetToDefaults();
             context.getInput().resizeWindow(TEST_WIDTH, TEST_HEIGHT);
+
+            // 0. Verify OptionsScreen integration exposes "Hive Mind..." and opens HiveMindSettingsScreen
             context.setScreen(() -> {
                 Minecraft minecraft = Minecraft.getInstance();
-                return new HiveMindSettingsScreen(minecraft.gui.screen(), minecraft.options);
+                return new OptionsScreen(new TitleScreen(), minecraft.options);
+            });
+            context.waitForScreen(OptionsScreen.class);
+            context.runOnClient(minecraft -> {
+                Button modOptionsBtn = findButtonByText(minecraft.gui.screen(), "hivemind.options.button");
+                if (!modOptionsBtn.active) {
+                    throw new AssertionError("Hive Mind options button in OptionsScreen must be active");
+                }
+                modOptionsBtn.onPress(new KeyEvent(0, 0, 0));
             });
             context.waitForScreen(HiveMindSettingsScreen.class);
 
@@ -252,6 +270,27 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     throw new AssertionError("Footer Reset and Done buttons overlap at 640x360");
                 }
 
+                // 4b. Verify Keyboard Tab / Shift+Tab navigation and Narrator output across active & coupled-disabled widgets
+                assertKeyboardNavigationReachesWidgets(settingsScreen);
+                assertNarrationsNonEmpty(optionWidgets, "options");
+                assertNarrationsNonEmpty(List.of(resetBtn, doneBtn), "footer");
+
+                // 4c. Mutate settings and verify Reset Defaults button restores defaults and persists across load()
+                HiveMindConfig.setAffinityPercent(45);
+                HiveMindConfig.setSyncHotbar(false);
+                HiveMindConfig.setSharedStorage(true);
+                HiveMindConfig.setVisitorTutorialToasts(false);
+                minecraft.gui.setScreen(new HiveMindSettingsScreen(new TitleScreen(), minecraft.options));
+                HiveMindSettingsScreen mutatedScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                findFooterButton(mutatedScreen, "hivemind.settings.reset").onPress(new KeyEvent(0, 0, 0));
+                HiveMindConfig.load();
+                if (HiveMindConfig.getAffinityPercent() != 100
+                    || !HiveMindConfig.isSyncHotbarEnabled()
+                    || HiveMindConfig.isSharedStorageEnabled()
+                    || !HiveMindConfig.isVisitorTutorialToastsEnabled()) {
+                    throw new AssertionError("Reset Defaults button must restore and persist default settings across load()");
+                }
+
                 // 5. Verify ClientHudFeedState & ClientUnderwaterState safe defaults on title screen
                 if (ClientUnderwaterState.shouldApplySharedUnderwater(minecraft.player)
                     || ClientUnderwaterState.isUnderwaterAudioActive(minecraft.player)) {
@@ -264,6 +303,19 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                 }
                 ClientHudFeedState.reset();
             });
+
+            // 5a. Resolution & GUI scale matrix on HiveMindSettingsScreen (640x360 scales 1-2; 1280x720 scales 1-4)
+            assertLayoutAtResolutionAndScale(context, 640, 360, 1);
+            assertLayoutAtResolutionAndScale(context, 640, 360, 2);
+            assertLayoutAtResolutionAndScale(context, 1280, 720, 1);
+            assertLayoutAtResolutionAndScale(context, 1280, 720, 2);
+            assertLayoutAtResolutionAndScale(context, 1280, 720, 3);
+            assertLayoutAtResolutionAndScale(context, 1280, 720, 4);
+            context.runOnClient(minecraft -> {
+                minecraft.options.guiScale().set(0);
+                minecraft.resizeGui();
+            });
+            context.getInput().resizeWindow(TEST_WIDTH, TEST_HEIGHT);
 
             // 5b. Verify masked PasswordEditBox and Show/Hide toggle in HiveMindCreateHiveScreen (BL-021.14)
             context.setScreen(() -> {
@@ -470,6 +522,46 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                         throw new AssertionError("Kick Member must open a ConfirmScreen (BL-021.15)");
                     }
                     findButtonByAnyText(minecraft.gui.screen(), "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+
+                    // 8b. BL-021.23: Last-member Leave & Disband ConfirmScreens
+                    String soloHiveId = HiveMindData.TEAM_HIVE_PREFIX + "SoloLead";
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        soloHiveId,
+                        "SoloLead",
+                        false,
+                        selfUuid,
+                        "SelfLead",
+                        HivePrivacyMode.OPEN,
+                        false,
+                        false,
+                        true,
+                        true,
+                        true,
+                        false,
+                        true,
+                        HiveSettings.defaults(),
+                        List.of(new HiveMindStateSyncPayload.MemberSummary(selfUuid, "SelfLead", true, true)),
+                        List.of(),
+                        List.of(),
+                        List.of()
+                    ));
+                    minecraft.gui.setScreen(new HiveMindActiveGroupScreen(null));
+                    HiveMindActiveGroupScreen soloScreen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    findButtonByText(soloScreen, "hivemind.gui.leave_hive").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen lastMemberConfirm)
+                        || !lastMemberConfirm.getTitle().getString().contains("SoloLead")) {
+                        throw new AssertionError("Last-member Leave must open ConfirmScreen naming the Hive (BL-021.23)");
+                    }
+                    findButtonByAnyText(lastMemberConfirm, "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+
+                    minecraft.gui.setScreen(new HiveMindManageHiveScreen(soloScreen, null));
+                    HiveMindManageHiveScreen manageScreen = (HiveMindManageHiveScreen) minecraft.gui.screen();
+                    findButtonByText(manageScreen, "hivemind.gui.disband").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen disbandConfirm)
+                        || !disbandConfirm.getTitle().getString().contains("SoloLead")) {
+                        throw new AssertionError("Disband Hive must open ConfirmScreen naming the Hive (BL-021.23)");
+                    }
+                    findButtonByAnyText(disbandConfirm, "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
                 });
 
                 // 9. BL-021.26 / .13: GroupListScreen preserves scroll across syncs and waits for server
@@ -730,5 +822,96 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
             }
         }
         throw new AssertionError("Row button not found: " + translationKey);
+    }
+
+    private static void assertKeyboardNavigationReachesWidgets(HiveMindSettingsScreen screen) {
+        int focusSteps = 0;
+        FocusNavigationEvent forward = new FocusNavigationEvent.TabNavigation(true);
+        for (int i = 0; i < 40; i++) {
+            ComponentPath path = screen.nextFocusPath(forward);
+            if (path == null) {
+                break;
+            }
+            path.applyFocus(true);
+            focusSteps++;
+        }
+        if (focusSteps < 5) {
+            throw new AssertionError("Expected keyboard Tab navigation to traverse multiple HiveMindSettingsScreen widgets, got " + focusSteps);
+        }
+        FocusNavigationEvent backward = new FocusNavigationEvent.TabNavigation(false);
+        ComponentPath backPath = screen.nextFocusPath(backward);
+        if (backPath == null) {
+            throw new AssertionError("Expected Shift+Tab backward focus navigation to succeed");
+        }
+        backPath.applyFocus(true);
+        screen.setFocused(null);
+    }
+
+    private static void assertNarrationsNonEmpty(List<AbstractWidget> widgets, String groupName) {
+        for (AbstractWidget widget : widgets) {
+            if (!widget.visible) {
+                continue;
+            }
+            List<String> lines = new ArrayList<>();
+            NarrationElementOutput collector = new NarrationElementOutput() {
+                @Override
+                public void add(NarratedElementType type, NarrationThunk<?> thunk) {
+                    thunk.getText(lines::add);
+                }
+
+                @Override
+                public NarrationElementOutput nest() {
+                    return this;
+                }
+
+                @Override
+                public NarrationTrigger narrationTrigger() {
+                    return NarrationTrigger.KEYBOARD;
+                }
+            };
+            widget.updateNarration(collector);
+            boolean hasNonBlank = lines.stream().anyMatch(s -> s != null && !s.isBlank());
+            if (!hasNonBlank) {
+                throw new AssertionError("Empty narration in " + groupName + " for widget: " + widget.getMessage().getString());
+            }
+        }
+    }
+
+    private static void assertLayoutAtResolutionAndScale(
+        ClientGameTestContext context,
+        int windowWidth,
+        int windowHeight,
+        int guiScale
+    ) {
+        context.getInput().resizeWindow(windowWidth, windowHeight);
+        context.runOnClient(minecraft -> {
+            minecraft.options.guiScale().set(guiScale);
+            minecraft.resizeGui();
+            minecraft.gui.setScreen(new HiveMindSettingsScreen(new TitleScreen(), minecraft.options));
+        });
+        context.waitForScreen(HiveMindSettingsScreen.class);
+        context.runOnClient(minecraft -> {
+            HiveMindSettingsScreen screen = (HiveMindSettingsScreen) minecraft.gui.screen();
+            OptionsList list = findOptionsList(screen);
+            list.setScrollAmount(Double.MAX_VALUE);
+            Button resetBtn = findFooterButton(screen, "hivemind.settings.reset");
+            Button doneBtn = findFooterButton(screen, "gui.done");
+            assertWidgetInViewport(resetBtn, screen.width, screen.height);
+            assertWidgetInViewport(doneBtn, screen.width, screen.height);
+            if (resetBtn.getX() + resetBtn.getWidth() > doneBtn.getX()) {
+                throw new AssertionError("Footer overlap at " + windowWidth + "x" + windowHeight + " guiScale=" + guiScale);
+            }
+            for (AbstractWidget widget : collectOptionWidgets(screen)) {
+                if (widget instanceof CycleButton<?> button) {
+                    int textWidth = minecraft.font.width(button.getMessage());
+                    if (textWidth > button.getWidth() - 8) {
+                        throw new AssertionError(
+                            "Button label clipped at " + windowWidth + "x" + windowHeight + " guiScale=" + guiScale
+                                + ": " + button.getMessage().getString()
+                        );
+                    }
+                }
+            }
+        });
     }
 }

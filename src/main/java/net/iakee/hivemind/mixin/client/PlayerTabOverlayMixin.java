@@ -30,9 +30,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.ModifyArgs;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 import java.util.Optional;
 
@@ -205,18 +203,28 @@ public abstract class PlayerTabOverlayMixin {
         original.call(graphics, font, text, shiftedX, y, color);
     }
 
-    @ModifyArgs(
+    @ModifyArg(
         method = "extractRenderState",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/client/gui/components/PlayerTabOverlay;extractTablistScore(Lnet/minecraft/world/scores/Objective;ILnet/minecraft/client/gui/components/PlayerTabOverlay$ScoreDisplayEntry;IILjava/util/UUID;Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"
-        )
+        ),
+        index = 3
     )
-    private void hivemind$shiftScoreAfterBondColumn(Args args) {
-        if (this.hivemind$active) {
-            args.set(3, (int) args.get(3) + this.hivemind$extraRowWidth);
-            args.set(4, (int) args.get(4) + this.hivemind$extraRowWidth);
-        }
+    private int hivemind$shiftScoreStartAfterBondColumn(int x) {
+        return this.hivemind$active ? x + this.hivemind$extraRowWidth : x;
+    }
+
+    @ModifyArg(
+        method = "extractRenderState",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/PlayerTabOverlay;extractTablistScore(Lnet/minecraft/world/scores/Objective;ILnet/minecraft/client/gui/components/PlayerTabOverlay$ScoreDisplayEntry;IILjava/util/UUID;Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"
+        ),
+        index = 4
+    )
+    private int hivemind$shiftScoreEndAfterBondColumn(int x) {
+        return this.hivemind$active ? x + this.hivemind$extraRowWidth : x;
     }
 
     @WrapOperation(
