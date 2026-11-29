@@ -23,7 +23,8 @@ public interface HiveMindContext extends
     HiveMindContexts.SocialEntity,
     HiveMindContexts.DeathCascade,
     HiveMindContexts.Teleport,
-    HiveMindContexts.AudioSync {
+    HiveMindContexts.AudioSync,
+    HiveMindContexts.SharedStorage {
 
     double FRACTIONAL_EPSILON = HiveMindContexts.FRACTIONAL_EPSILON;
 
@@ -50,4 +51,6 @@ public interface HiveMindContext extends
     AudioSyncService audioSync();
 
     HiveCleanupService hiveCleanup();
+
+    SharedStorageService sharedStorage();
 }

@@ -35,6 +35,9 @@ class HiveMindUpdateSettingsPayloadTest {
                 HiveMindConfig.MultiMemberScalingMode.MULTIPLICATIVE
             )
         );
+        HiveMindUpdateSettingsPayload sharedStorageOn = roundTrip(
+            HiveMindUpdateSettingsPayload.booleanDelta("world", HiveMindConfig.KEY_SHARED_STORAGE, true)
+        );
 
         HiveSettings state = HiveSettings.defaults();
         state = hotbarOff.applyTo(state);
@@ -43,6 +46,7 @@ class HiveMindUpdateSettingsPayloadTest {
         state = hunger2x.applyTo(state);
         state = filterHostile.applyTo(state);
         state = lavaShared.applyTo(state);
+        state = sharedStorageOn.applyTo(state);
 
         assertFalse(state.syncHotbar());
         assertFalse(state.syncEffects());
@@ -50,12 +54,35 @@ class HiveMindUpdateSettingsPayloadTest {
         assertEquals(2.5F, state.hungerWeight(), 1.0E-5F);
         assertEquals(HiveMindConfig.MobSoundFilter.HOSTILE, state.sharedMobSoundFilter());
         assertEquals(HiveMindConfig.MultiMemberScalingMode.MULTIPLICATIVE, state.lavaDamageMode());
+        assertTrue(state.sharedStorage());
         // Unrelated settings remain untouched.
         assertTrue(state.syncAdvancements());
         assertTrue(state.syncHelmet());
 
         HiveMindUpdateSettingsPayload reset = roundTrip(HiveMindUpdateSettingsPayload.resetDefaults("world"));
         assertEquals(HiveSettings.defaults(), reset.applyTo(state));
+        assertFalse(reset.applyTo(state).sharedStorage());
+    }
+
+    @Test
+    void sharedStoragePayloadRoundTripsAndClipsLongNames() {
+        java.util.UUID openerId = java.util.UUID.randomUUID();
+        String longName = "A".repeat(120);
+        HiveMindSharedStoragePayload payload = HiveMindSharedStoragePayload.opened(7, openerId, longName);
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindSharedStoragePayload.STREAM_CODEC.encode(buf, payload);
+        HiveMindSharedStoragePayload decoded = HiveMindSharedStoragePayload.STREAM_CODEC.decode(buf);
+        assertEquals(7, decoded.containerId());
+        assertEquals(openerId, decoded.openerUuid());
+        assertEquals(HiveMindStateSyncPayload.MAX_TEXT_LENGTH, decoded.openerName().length());
+        assertTrue(decoded.active());
+
+        HiveMindSharedStoragePayload closed = HiveMindSharedStoragePayload.closed(7);
+        FriendlyByteBuf buf2 = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindSharedStoragePayload.STREAM_CODEC.encode(buf2, closed);
+        HiveMindSharedStoragePayload decodedClosed = HiveMindSharedStoragePayload.STREAM_CODEC.decode(buf2);
+        assertEquals(7, decodedClosed.containerId());
+        assertFalse(decodedClosed.active());
     }
 
     @Test

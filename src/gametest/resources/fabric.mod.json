@@ -17,6 +17,7 @@
       "net.iakee.hivemind.VitalsFeedGameTests",
       "net.iakee.hivemind.PersistenceAndConfigGameTests",
       "net.iakee.hivemind.HiveManagementGameTests",
+      "net.iakee.hivemind.SharedStorageGameTests",
       "net.iakee.hivemind.TickProfilingGameTests"
     ],
     "fabric-client-gametest": [

@@ -330,9 +330,11 @@ public final class EnvironmentSyncService {
                 }
             }
         }
-        double effectiveBonus = Math.max(ownBonus, maxOtherBonus * (this.ctx.data().getIfPresent(hiveId) != null
-            ? this.ctx.data().getIfPresent(hiveId).effectiveSettings().affinityFactor()
-            : 1.0F));
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        float affinityFactor = hive != null
+            ? hive.effectiveSettings().affinityFactor()
+            : this.ctx.configStore().toHiveSettings().affinityFactor();
+        double effectiveBonus = Math.max(ownBonus, maxOtherBonus * affinityFactor);
         if (effectiveBonus > 0.0D && player.getRandom().nextDouble() >= 1.0D / (effectiveBonus + 1.0D)) {
             return OptionalInt.of(currentSupply);
         }

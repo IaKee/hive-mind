@@ -210,10 +210,10 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
 
             // 2. Onboarding Toast cards showcase
             List<ClientOnboardingToastController.ToastSpec> soloFullCards = ClientOnboardingToastController.buildCards(
-                new HiveMindOnboardingPayload("default", 0, 100, true, true, true, false, false, true)
+                new HiveMindOnboardingPayload("default", 0, 100, true, true, true)
             );
             List<ClientOnboardingToastController.ToastSpec> crowdPartialCards = ClientOnboardingToastController.buildCards(
-                new HiveMindOnboardingPayload("swarm", 4, 65, true, true, false, false, true, false)
+                new HiveMindOnboardingPayload("swarm", 4, 65, true, true, false)
             );
 
             captureToastCard(context, destination, "toast-01-link-solo", soloFullCards.get(0), 0.35F);

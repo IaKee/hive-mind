@@ -169,4 +169,8 @@ public final class ClientOnboardingToastController {
     public static synchronized int queuedCountForTest() {
         return QUEUE.size();
     }
+
+    public static synchronized @Nullable HiveMindOnboardingToast getActiveToastForTest() {
+        return activeToast;
+    }
 }

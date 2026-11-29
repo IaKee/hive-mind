@@ -275,6 +275,7 @@ public final class HiveMindConfigStore {
                  HiveMindConfig.KEY_SYNC_BOOTS,
                  HiveMindConfig.KEY_SYNC_MAIN_HAND,
                  HiveMindConfig.KEY_SYNC_OFF_HAND,
+                 HiveMindConfig.KEY_SHARED_STORAGE,
                  HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS -> true;
             default -> false;
         };

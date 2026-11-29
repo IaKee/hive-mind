@@ -44,6 +44,7 @@ public final class HiveMindConfig {
     public static final String KEY_SYNC_BOOTS = "syncBoots";
     public static final String KEY_SYNC_MAIN_HAND = "syncMainHand";
     public static final String KEY_SYNC_OFF_HAND = "syncOffHand";
+    public static final String KEY_SHARED_STORAGE = "sharedStorage";
     public static final String KEY_VISITOR_TUTORIAL_TOASTS = "visitorTutorialToasts";
 
     public static final float MIN_HUNGER_WEIGHT = 0.0F;
@@ -546,6 +547,14 @@ public final class HiveMindConfig {
 
     public static boolean setSyncOffHand(boolean enabled) {
         return DEFAULT_STORE.setBooleanSetting(KEY_SYNC_OFF_HAND, enabled);
+    }
+
+    public static boolean isSharedStorageEnabled() {
+        return DEFAULT_STORE.toHiveSettings().sharedStorage();
+    }
+
+    public static boolean setSharedStorage(boolean enabled) {
+        return DEFAULT_STORE.setBooleanSetting(KEY_SHARED_STORAGE, enabled);
     }
 
     public static SlotSyncState getSlotSyncState() {

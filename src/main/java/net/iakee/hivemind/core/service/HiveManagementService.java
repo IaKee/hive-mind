@@ -28,12 +28,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 /**
@@ -423,11 +425,146 @@ public final class HiveManagementService {
         }
 
         HiveSettings next = payload.applyTo(hive.effectiveSettings()).sanitized();
+        applyCustomHiveSettings(hive, next, actor);
+    }
+
+    public @Nullable String resolveCommandTargetHiveId(@Nullable String rawHiveId) {
+        if (rawHiveId == null) {
+            return null;
+        }
+        String trimmed = rawHiveId.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(trimmed)) {
+            return HiveMindData.DEFAULT_HIVE_ID;
+        }
+        MinecraftServer server = this.ctx.server();
+        HiveMindData data = this.ctx.data();
+        ServerScoreboard scoreboard = server.getScoreboard();
+
+        HiveMind exact = data.getIfPresent(trimmed);
+        if (exact != null && !exact.isOrphaned()) {
+            return trimmed;
+        }
+        if (!trimmed.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
+            String teamHiveId = HiveMindData.TEAM_HIVE_PREFIX + trimmed;
+            HiveMind teamHive = data.getIfPresent(teamHiveId);
+            if ((teamHive != null && !teamHive.isOrphaned()) || scoreboard.getPlayerTeam(trimmed) != null) {
+                return teamHiveId;
+            }
+            if (WORLD_DISPLAY_NAME.equalsIgnoreCase(trimmed)) {
+                return HiveMindData.DEFAULT_HIVE_ID;
+            }
+            return null;
+        }
+        String teamName = trimmed.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
+        return scoreboard.getPlayerTeam(teamName) != null ? trimmed : null;
+    }
+
+    public List<String> getCommandHiveSuggestions() {
+        Set<String> suggestions = new LinkedHashSet<>();
+        suggestions.add(HiveMindData.DEFAULT_HIVE_ID);
+        HiveMindData data = this.ctx.data();
+        for (HiveMind hive : data.getAll()) {
+            if (hive.isOrphaned() || hive.isWorldDefaultHive()) {
+                continue;
+            }
+            String id = hive.getId();
+            suggestions.add(id.startsWith(HiveMindData.TEAM_HIVE_PREFIX)
+                ? id.substring(HiveMindData.TEAM_HIVE_PREFIX.length())
+                : id);
+        }
+        for (PlayerTeam team : this.ctx.server().getScoreboard().getPlayerTeams()) {
+            suggestions.add(team.getName());
+        }
+        return List.copyOf(suggestions);
+    }
+
+    public HiveSettings getEffectiveSettingsForHive(String hiveId) {
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(hiveId)) {
+            return HiveMindConfig.toHiveSettings();
+        }
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
+    }
+
+    public boolean isHiveCustomSettings(String hiveId) {
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(hiveId)) {
+            return false;
+        }
+        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        return hive != null && hive.isCustomSettings();
+    }
+
+    public @Nullable HiveSettings updateHiveSettingsFromCommand(
+        String hiveId,
+        @Nullable ServerPlayer initiator,
+        UnaryOperator<HiveSettings> updater
+    ) {
+        HiveMind hive = resolveOrCreateCommandTeamHive(hiveId);
+        if (hive == null) {
+            return null;
+        }
+        HiveSettings next = updater.apply(hive.effectiveSettings()).sanitized();
+        applyCustomHiveSettings(hive, next, initiator);
+        return next;
+    }
+
+    public boolean clearHiveCustomSettingsFromCommand(String hiveId, @Nullable ServerPlayer initiator) {
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(hiveId)) {
+            return false;
+        }
+        HiveMind existing = this.ctx.data().getIfPresent(hiveId);
+        if (existing == null) {
+            if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
+                return false;
+            }
+            String teamName = hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
+            return this.ctx.server().getScoreboard().getPlayerTeam(teamName) != null;
+        }
+        if (existing.isOrphaned()) {
+            return false;
+        }
+        if (existing.isCustomSettings()) {
+            existing.setCustomSettings(false);
+            existing.setSettings(HiveSettings.defaults());
+            this.ctx.data().setDirty();
+            this.ctx.teamLifecycle().onHiveSettingsChanged(existing, initiator);
+            syncStateToAll();
+        }
+        return true;
+    }
+
+    private @Nullable HiveMind resolveOrCreateCommandTeamHive(String hiveId) {
+        if (hiveId == null || HiveMindData.DEFAULT_HIVE_ID.equals(hiveId)) {
+            return null;
+        }
+        HiveMindData data = this.ctx.data();
+        HiveMind hive = data.getIfPresent(hiveId);
+        if (hive != null) {
+            return hive.isOrphaned() ? null : hive;
+        }
+        if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
+            return null;
+        }
+        String teamName = hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
+        if (this.ctx.server().getScoreboard().getPlayerTeam(teamName) == null) {
+            return null;
+        }
+        HiveMind created = data.getOrCreate(hiveId);
+        if (!created.isInitialized()) {
+            created.markInitializedEmpty();
+        }
+        return created;
+    }
+
+    private void applyCustomHiveSettings(HiveMind hive, HiveSettings next, @Nullable ServerPlayer initiator) {
         boolean wasCustomSettings = hive.isCustomSettings();
         hive.setCustomSettings(true);
         hive.setSettings(next);
-        data.setDirty();
-        this.ctx.teamLifecycle().onHiveSettingsChanged(hive, actor);
+        this.ctx.data().setDirty();
+        this.ctx.teamLifecycle().onHiveSettingsChanged(hive, initiator);
         if (wasCustomSettings) {
             syncStateToHive(hive.getId());
         } else {

@@ -2,6 +2,7 @@ package net.iakee.hivemind.network;
 
 import net.iakee.hivemind.HiveMindMod;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -16,9 +17,6 @@ public record HiveMindOnboardingPayload(
     int affinityPercent,
     boolean syncHotbar,
     boolean syncEffects,
-    boolean syncAdvancements,
-    boolean comunism,
-    boolean sharedPortals,
     boolean includeCommandsGuide
 ) implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<HiveMindOnboardingPayload> TYPE =
@@ -34,9 +32,6 @@ public record HiveMindOnboardingPayload(
             Math.max(HiveMindConfig.MIN_AFFINITY, Math.min(HiveMindConfig.MAX_AFFINITY, input.readVarInt())),
             input.readBoolean(),
             input.readBoolean(),
-            input.readBoolean(),
-            input.readBoolean(),
-            input.readBoolean(),
             input.readBoolean()
         );
     }
@@ -47,9 +42,6 @@ public record HiveMindOnboardingPayload(
         output.writeVarInt(Math.max(HiveMindConfig.MIN_AFFINITY, Math.min(HiveMindConfig.MAX_AFFINITY, this.affinityPercent)));
         output.writeBoolean(this.syncHotbar);
         output.writeBoolean(this.syncEffects);
-        output.writeBoolean(this.syncAdvancements);
-        output.writeBoolean(this.comunism);
-        output.writeBoolean(this.sharedPortals);
         output.writeBoolean(this.includeCommandsGuide);
     }
 
@@ -57,20 +49,15 @@ public record HiveMindOnboardingPayload(
         String hiveName,
         int otherMemberCount,
         boolean includeCommandsGuide,
-        net.iakee.hivemind.config.HiveSettings settings
+        HiveSettings settings
     ) {
-        net.iakee.hivemind.config.HiveSettings safe = settings != null
-            ? settings
-            : net.iakee.hivemind.config.HiveSettings.defaults();
+        HiveSettings safe = settings != null ? settings : HiveSettings.defaults();
         return new HiveMindOnboardingPayload(
             hiveName,
             Math.max(0, otherMemberCount),
             safe.affinity(),
             safe.syncHotbar(),
             safe.syncEffects(),
-            safe.syncAdvancements(),
-            safe.comunism(),
-            safe.sharedPortals(),
             includeCommandsGuide
         );
     }

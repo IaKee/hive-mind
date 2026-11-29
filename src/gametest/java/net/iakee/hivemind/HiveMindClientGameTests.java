@@ -6,7 +6,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
+import net.iakee.hivemind.client.ClientOnboardingToastController;
 import net.iakee.hivemind.client.ClientUnderwaterState;
+import net.iakee.hivemind.client.HiveMindOnboardingToast;
 import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
 import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
@@ -18,6 +20,7 @@ import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.network.DamageIconType;
 import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
+import net.iakee.hivemind.network.HiveMindOnboardingPayload;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -168,6 +171,20 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                 pressButton(syncAdvancementsBtn);
                 if (!HiveMindConfig.isSyncAdvancementsEnabled()) {
                     throw new AssertionError("Re-enabling Sync Advancements must restore config");
+                }
+
+                // 3c-2. Verify Shared Storage UI toggle defaults OFF and updates config
+                CycleButton<?> sharedStorageBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.shared_storage");
+                if (HiveMindConfig.isSharedStorageEnabled()) {
+                    throw new AssertionError("Shared Storage UI must default to OFF");
+                }
+                pressButton(sharedStorageBtn);
+                if (!HiveMindConfig.isSharedStorageEnabled()) {
+                    throw new AssertionError("Enabling Shared Storage UI must update config");
+                }
+                pressButton(sharedStorageBtn);
+                if (HiveMindConfig.isSharedStorageEnabled()) {
+                    throw new AssertionError("Disabling Shared Storage UI must restore config");
                 }
 
                 // 3d. Verify Visitor Guide Toasts toggle and ensure no button labels clip their width
@@ -541,9 +558,51 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     ));
                 });
                 context.waitForScreen(HiveMindActiveGroupScreen.class);
+
+                // 10. TD-019: showCardImmediateForTest must keep fixed progress bar across ToastManager updates.
+                List<ClientOnboardingToastController.ToastSpec> toastSpecs = ClientOnboardingToastController.buildCards(
+                    new HiveMindOnboardingPayload("default", 0, 100, true, true, true)
+                );
                 context.runOnClient(minecraft -> {
+                    minecraft.gui.setScreen(null);
+                    ClientOnboardingToastController.showCardImmediateForTest(minecraft, toastSpecs.get(1), 0.45F);
+                });
+                context.waitTicks(16);
+                context.runOnClient(minecraft -> {
+                    HiveMindOnboardingToast toast = ClientOnboardingToastController.getActiveToastForTest();
+                    if (toast == null || Math.abs(toast.getProgressForTest() - 0.45F) > 1.0E-4F) {
+                        throw new AssertionError("Fixed test toast progress must not be overwritten by ToastManager.update (TD-019)");
+                    }
+                    ClientOnboardingToastController.reset();
+                    minecraft.gui.toastManager().clear();
                     ClientHiveState.reset();
                     minecraft.gui.setScreen(null);
+
+                    // 11. Verify Shared Storage opener banner renders cleanly on ContainerScreen and clears on close
+                    net.minecraft.world.inventory.ChestMenu previewMenu = net.minecraft.world.inventory.ChestMenu.threeRows(
+                        77,
+                        minecraft.player.getInventory()
+                    );
+                    net.iakee.hivemind.client.ClientSharedStorageState.update(
+                        net.iakee.hivemind.network.HiveMindSharedStoragePayload.opened(77, selfUuid, "SelfLead")
+                    );
+                    minecraft.player.containerMenu = previewMenu;
+                    minecraft.gui.setScreen(new net.minecraft.client.gui.screens.inventory.ContainerScreen(
+                        previewMenu,
+                        minecraft.player.getInventory(),
+                        Component.translatable("container.chest")
+                    ));
+                });
+                context.waitTicks(2);
+                context.runOnClient(minecraft -> {
+                    if (!"SelfLead".equals(net.iakee.hivemind.client.ClientSharedStorageState.getOpenerNameForMenu(minecraft.player.containerMenu))) {
+                        throw new AssertionError("Expected opener name 'SelfLead' for active shared storage ContainerScreen");
+                    }
+                    minecraft.gui.setScreen(null);
+                    minecraft.player.containerMenu = minecraft.player.inventoryMenu;
+                    if (net.iakee.hivemind.client.ClientSharedStorageState.getContainerId() != -1) {
+                        throw new AssertionError("Closing ContainerScreen must clear ClientSharedStorageState");
+                    }
                 });
             }
         } finally {

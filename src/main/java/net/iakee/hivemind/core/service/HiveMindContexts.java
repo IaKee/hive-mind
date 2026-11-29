@@ -73,6 +73,20 @@ public final class HiveMindContexts {
     }
 
     /**
+     * Contract for {@link SharedStorageService}: opt-in remote storage UI broadcasting across Hive members
+     * and deterministic stale-click rejection.
+     */
+    public interface SharedStorage extends HiveLookup {
+        MinecraftServer server();
+
+        HiveMindData data();
+
+        @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
+
+        InventoryAndAmmoService inventoryAndAmmo();
+    }
+
+    /**
      * Contract for {@link EffectSyncService}: canonical hive effect state, affinity-replicated coarse effects,
      * translucency sync and splash-potion impact tracking. Guards {@code syncingEffects} and the vitals-cascade
      * suppression flags so effect propagation never re-enters itself.
@@ -189,6 +203,8 @@ public final class HiveMindContexts {
         MinecraftServer server();
 
         HiveMindData data();
+
+        HiveMindConfigStore configStore();
 
         @Nullable HiveMind getHiveForPlayer(ServerPlayer player);
 
@@ -419,6 +435,8 @@ public final class HiveMindContexts {
         EnvironmentSyncService environmentSync();
 
         HiveManagementService hiveManagement();
+
+        SharedStorageService sharedStorage();
     }
 
     public record PendingInvite(

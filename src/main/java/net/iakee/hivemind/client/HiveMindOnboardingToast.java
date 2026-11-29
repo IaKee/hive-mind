@@ -39,6 +39,7 @@ public final class HiveMindOnboardingToast implements Toast {
     private final int durationMs;
     private Toast.Visibility visibility = Toast.Visibility.SHOW;
     private float progress = 0.0F;
+    private boolean fixedProgress = false;
 
     public HiveMindOnboardingToast(
         Font font,
@@ -63,6 +64,9 @@ public final class HiveMindOnboardingToast implements Toast {
 
     @Override
     public void update(ToastManager manager, long fullyVisibleForMs) {
+        if (this.fixedProgress) {
+            return;
+        }
         this.progress = Math.min((float) fullyVisibleForMs / this.durationMs, 1.0F);
         if (fullyVisibleForMs >= this.durationMs) {
             hide();
@@ -75,6 +79,11 @@ public final class HiveMindOnboardingToast implements Toast {
 
     public void setProgressForDisplay(float progress) {
         this.progress = Math.max(0.0F, Math.min(1.0F, progress));
+        this.fixedProgress = true;
+    }
+
+    public float getProgressForTest() {
+        return this.progress;
     }
 
     @Override

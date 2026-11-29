@@ -124,6 +124,7 @@ public final class HiveMindConfigStorage {
         boolean syncBoots = parseBoolean(props, HiveMindConfig.KEY_SYNC_BOOTS, true);
         boolean syncMainHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_MAIN_HAND, true);
         boolean syncOffHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_OFF_HAND, true);
+        boolean sharedStorage = parseBoolean(props, HiveMindConfig.KEY_SHARED_STORAGE, false);
         boolean visitorTutorialToasts = parseBoolean(props, HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, true);
 
         HiveSettings settings = new HiveSettings(
@@ -154,7 +155,8 @@ public final class HiveMindConfigStorage {
             syncLeggings,
             syncBoots,
             syncMainHand,
-            syncOffHand
+            syncOffHand,
+            sharedStorage
         ).sanitized();
 
         return new ParsedConfig(settings, visitorTutorialToasts, invalidAffinityResetPending, resaveNeeded);
@@ -191,6 +193,7 @@ public final class HiveMindConfigStorage {
         props.setProperty(HiveMindConfig.KEY_SYNC_BOOTS, Boolean.toString(s.syncBoots()));
         props.setProperty(HiveMindConfig.KEY_SYNC_MAIN_HAND, Boolean.toString(s.syncMainHand()));
         props.setProperty(HiveMindConfig.KEY_SYNC_OFF_HAND, Boolean.toString(s.syncOffHand()));
+        props.setProperty(HiveMindConfig.KEY_SHARED_STORAGE, Boolean.toString(s.sharedStorage()));
         props.setProperty(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, Boolean.toString(visitorTutorialToasts));
         return props;
     }

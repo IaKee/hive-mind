@@ -121,6 +121,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         syncBooleanButton(HiveMindConfig.KEY_SYNC_CHESTPLATE, clean.syncChestplate());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_LEGGINGS, clean.syncLeggings());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_BOOTS, clean.syncBoots());
+        syncBooleanButton(HiveMindConfig.KEY_SHARED_STORAGE, clean.sharedStorage());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_ADVANCEMENTS, clean.syncAdvancements());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_EFFECTS, clean.syncEffects());
         syncBooleanButton(HiveMindConfig.KEY_SHARED_KNOCKBACK, clean.sharedKnockback());
@@ -348,6 +349,9 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         this.list.addSmall(
             smallToggle("hivemind.settings.sync_leggings", "hivemind.settings.sync_leggings.tooltip", s.syncLeggings(), HiveMindConfig.KEY_SYNC_LEGGINGS),
             smallToggle("hivemind.settings.sync_boots", "hivemind.settings.sync_boots.tooltip", s.syncBoots(), HiveMindConfig.KEY_SYNC_BOOTS)
+        );
+        this.list.addBig(
+            bigToggle("hivemind.settings.shared_storage", "hivemind.settings.shared_storage.tooltip", s.sharedStorage(), HiveMindConfig.KEY_SHARED_STORAGE)
         );
 
         // Section 3: Progression & Sync

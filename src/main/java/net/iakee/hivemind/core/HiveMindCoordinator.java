@@ -15,6 +15,7 @@ import net.iakee.hivemind.core.service.HiveMindContexts.*;
 import net.iakee.hivemind.core.service.InventoryAndAmmoService;
 import net.iakee.hivemind.core.service.ProgressionService;
 import net.iakee.hivemind.core.service.SharedVitalsService;
+import net.iakee.hivemind.core.service.SharedStorageService;
 import net.iakee.hivemind.core.service.SocialEntityService;
 import net.iakee.hivemind.core.service.TeamLifecycleService;
 import net.iakee.hivemind.core.service.TeleportService;
@@ -110,6 +111,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final TeleportService teleportService;
     private final AudioSyncService audioSyncService;
     private final HiveManagementService hiveManagementService;
+    private final SharedStorageService sharedStorageService;
 
     private HiveMindCoordinator(MinecraftServer server) {
         this.server = server;
@@ -127,6 +129,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.teleportService = new TeleportService(this);
         this.audioSyncService = new AudioSyncService(this);
         this.hiveManagementService = new HiveManagementService(this);
+        this.sharedStorageService = new SharedStorageService(this);
     }
 
     public static HiveMindCoordinator getOrCreate(MinecraftServer server) {
@@ -195,6 +198,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.lastCaveSoundGameTimes.clear();
         this.pendingInvites.clear();
         this.hiveManagementService.resetTransientState();
+        this.sharedStorageService.resetTransientState();
     }
 
     @Override
@@ -411,4 +415,5 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public TeleportService teleport() { return this.teleportService; }
     @Override public AudioSyncService audioSync() { return this.audioSyncService; }
     @Override public HiveManagementService hiveManagement() { return this.hiveManagementService; }
+    @Override public SharedStorageService sharedStorage() { return this.sharedStorageService; }
 }

@@ -1,17 +1,21 @@
 package net.iakee.hivemind.client;
 
+import io.netty.buffer.Unpooled;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClientOnboardingToastControllerTest {
     @Test
     void buildCardsAdaptsKeysForSoloFullSyncAndPartialAffinityCrowd() {
-        HiveMindOnboardingPayload soloFull = new HiveMindOnboardingPayload("default", 0, 100, true, true, true, false, false, true);
+        HiveMindOnboardingPayload soloFull = new HiveMindOnboardingPayload("default", 0, 100, true, true, true);
         List<ClientOnboardingToastController.ToastSpec> soloCards = ClientOnboardingToastController.buildCards(soloFull);
         assertEquals(4, soloCards.size());
         assertEquals(4, ((TranslatableContents) soloCards.get(0).title().getContents()).getArgs()[0]);
@@ -20,7 +24,7 @@ class ClientOnboardingToastControllerTest {
         assertEquals("hivemind.toast.shared.body.hotbar_effects", ((TranslatableContents) soloCards.get(2).message().getContents()).getKey());
         assertEquals("hivemind.toast.guide.body", ((TranslatableContents) soloCards.get(3).message().getContents()).getKey());
 
-        HiveMindOnboardingPayload crowdPartial = new HiveMindOnboardingPayload("alpha", 12, 65, false, true, false, false, true, false);
+        HiveMindOnboardingPayload crowdPartial = new HiveMindOnboardingPayload("alpha", 12, 65, false, true, false);
         List<ClientOnboardingToastController.ToastSpec> crowdCards = ClientOnboardingToastController.buildCards(crowdPartial);
         assertEquals(3, crowdCards.size());
         assertEquals(3, ((TranslatableContents) crowdCards.get(0).title().getContents()).getArgs()[0]);
@@ -36,5 +40,19 @@ class ClientOnboardingToastControllerTest {
         assertEquals(65, affinityPartial.getArgs()[0]);
 
         assertEquals("hivemind.toast.shared.body.effects_only", ((TranslatableContents) crowdCards.get(2).message().getContents()).getKey());
+    }
+
+    @Test
+    void streamCodecRoundTripsReducedOnboardingPayload() {
+        HiveMindOnboardingPayload original = new HiveMindOnboardingPayload("swarm", 3, 75, false, true, true);
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindOnboardingPayload.STREAM_CODEC.encode(buf, original);
+        HiveMindOnboardingPayload decoded = HiveMindOnboardingPayload.STREAM_CODEC.decode(buf);
+        assertEquals("swarm", decoded.hiveName());
+        assertEquals(3, decoded.otherMemberCount());
+        assertEquals(75, decoded.affinityPercent());
+        assertFalse(decoded.syncHotbar());
+        assertTrue(decoded.syncEffects());
+        assertTrue(decoded.includeCommandsGuide());
     }
 }

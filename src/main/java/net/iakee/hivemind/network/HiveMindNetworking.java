@@ -41,6 +41,7 @@ public final class HiveMindNetworking {
         PayloadTypeRegistry.clientboundPlay().register(HiveMindGroundSleepPayload.TYPE, HiveMindGroundSleepPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindOnboardingPayload.TYPE, HiveMindOnboardingPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindStateSyncPayload.TYPE, HiveMindStateSyncPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindSharedStoragePayload.TYPE, HiveMindSharedStoragePayload.STREAM_CODEC);
 
         PayloadTypeRegistry.serverboundPlay().register(HiveMindCaveSoundPayload.TYPE, HiveMindCaveSoundPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindCreateHivePayload.TYPE, HiveMindCreateHivePayload.STREAM_CODEC);
@@ -246,6 +247,15 @@ public final class HiveMindNetworking {
             testFeedObserver.accept(recipient, payload);
         }
         if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindOnboardingPayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void sendSharedStorageState(ServerPlayer recipient, HiveMindSharedStoragePayload payload) {
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindSharedStoragePayload.TYPE)) {
             ServerPlayNetworking.send(recipient, payload);
         }
     }

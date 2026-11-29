@@ -9,8 +9,8 @@ Este repositório ainda não representa uma versão publicada ou suportada em um
 ## Recursos implementados
 
 - agrupamento automático por equipes vanilla do placar, com um grupo padrão (`world` / `default`) para jogadores sem equipe personalizada;
-- gerenciamento visual de Hives inspirado no Simple Voice Chat (tecla `H` ou botão nas configurações): criação/listagem com modos `Aberta`, `Com Senha` e `Só Convite`, convites, expulsão, dissolução e transferência de liderança (mantendo o líder mesmo offline);
-- autoridade por Hive: apenas o Líder da Hive ativa ou o Host/OP do servidor vê e edita as regras de compartilhamento; jogadores comuns em uma Hive de terceiros ou no grupo `world` têm acesso apenas ao gerenciador de Hives e apoio;
+- gerenciamento visual de Hives inspirado no Simple Voice Chat (tecla `H` ou botão nas configurações): criação/listagem com modos `Aberta`, `Com Senha` (com mascaramento e cooldown contra tentativas repetidas) e `Só Convite`, convites com expiração e limite de envio, confirmações em ações destrutivas (sair, sair como último membro, expulsar, transferir liderança e dissolver) e liderança persistente (mantendo o líder mesmo offline);
+- autoridade por Hive e proteção de equipes do servidor: apenas o Líder da Hive ativa ou o Host/OP do servidor vê e edita as regras de compartilhamento; jogadores em equipes `/team` atribuídas por admin (não gerenciadas) não podem sair, criar, entrar nem aceitar convites pela GUI (apenas Host/OP os move), e equipes não gerenciadas ficam ocultas na lista para não-admins;
 - inventário, equipamentos, Ender Chest, fome, experiência, receitas, avanços, semente de encantamento e ponto de renascimento compartilhados por Hive;
 - saúde, absorção, efeitos, dano ambiental e morte coletiva em afinidade total;
 - escalonamento configurável de afinidade, fome e experiência;
@@ -20,7 +20,7 @@ Este repositório ainda não representa uma versão publicada ou suportada em um
 - mensagens de morte próprias e fallback localizado enviado pelo servidor;
 - painel no TAB com indicadores de vínculo e botão de apoio voluntário via [Ko-fi](https://ko-fi.com/iakee) na tela de opções e nos menus de Hive;
 - resumo de entrada no chat com truncamento de lista longa (com tooltip da lista completa) e cartões tutoriais de boas-vindas (`visitorTutorialToasts`) para novos visitantes;
-- comandos de status, listagem e administração das configurações.
+- comandos de status, listagem e administração das configurações globais ou por Hive (`/hivemind settings hive <id>`).
 
 A suíte automatizada cobre cenários de inventário, combate, efeitos, fome, experiência, progressão, morte, teleporte, sons, persistência e configurações. Isso não substitui testes manuais de cliente, multiplayer real ou compatibilidade com outros mods.
 
@@ -76,20 +76,24 @@ Comandos disponíveis (restritos ao host de Singleplayer/LAN, operadores de serv
 /hivemind list
 /hivemind settings
 /hivemind settings <opção> <valor>
+/hivemind settings hive <id>
+/hivemind settings hive <id> <opção> <valor>
+/hivemind settings hive <id> inherit
 /hivemind settings reload
 /hivemind cleanup dry-run [dias]
 /hivemind cleanup confirm [dias]
 ```
 
-Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `cleanup dry-run` lista hive groups de equipes removidas/órfãs, hive groups de equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
+Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `/hivemind settings hive <id>` aceita `default` (`world`), `<nomeDaEquipe>` ou `"team:<nomeDaEquipe>"` para auditar ou ajustar regras de uma Hive específica (e `inherit` remove a personalização para voltar a herdar o config global). `cleanup dry-run` lista hive groups de equipes removidas/órfãs, hive groups de equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
 
 ## Configuração e Gerenciamento de Hives
 
 O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/servidor, pressione **`H`** (configurável em Controles) ou abra **Opções → Hive Mind** para acessar o gerenciamento de Hives:
 
-- **`world` (`default`):** hive compartilhado padrão onde todos os jogadores entram automaticamente quando nenhum hive personalizado foi criado ou ingressado.
-- **Hives personalizados:** qualquer jogador pode criar um hive (`Aberta`, `Com Senha` ou `Só Convite`), aceitar convites, sair para voltar ao `world`, e o **Líder** (inclusive quando offline, com liderança persistente) pode convidar jogadores, transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive.
-- **Autoridade de regras de compartilhamento:** cada Hive possui sua própria configuração (`HiveSettings`). Jogadores que **não** são Líder da Hive nem Host/OP não veem nem alteram as regras de compartilhamento (veem apenas o gerenciador de Hives e apoio Ko-fi). Em servidor dedicado, operadores também podem ajustar o `world` via `/hivemind settings` ou console/RCON.
+- **`world` (`default`):** hive compartilhado padrão onde jogadores sem equipe entram automaticamente. Jogadores que estão no `world` ou em uma Hive gerenciada podem criar uma nova Hive, entrar em Hives abertas/com senha, aceitar convites ou sair para voltar ao `world`.
+- **Hives personalizados (gerenciados pela GUI):** qualquer jogador no `world` ou em uma Hive gerenciada pode criar um hive (`Aberta`, `Com Senha` ou `Só Convite`), aceitar convites ou sair para voltar ao `world`. O **Líder** (inclusive quando offline, com liderança persistente) pode convidar jogadores, transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive. Ações destrutivas na GUI (sair, sair como último membro com perda permanente do estado compartilhado da Hive, dissolver a Hive, expulsar membro e transferir liderança) exibem tela de confirmação explícita.
+- **Equipes `/team` atribuídas por admin (não gerenciadas):** equipes criadas externamente via `/team` não são gerenciadas pela GUI. Quem está em uma equipe não gerenciada **não** pode sair, criar Hive, entrar em outra Hive nem aceitar convites pela interface (o botão de sair fica bloqueado; apenas o Host/OP move esse jogador), e equipes não gerenciadas ficam ocultas na lista para não-admins.
+- **Autoridade de regras de compartilhamento:** cada Hive possui sua própria configuração (`HiveSettings`). Jogadores que **não** são Líder da Hive nem Host/OP não veem nem alteram as regras de compartilhamento (veem apenas o gerenciador de Hives e apoio Ko-fi). Host/OP (incluindo console/RCON) também pode auditar e ajustar regras do `world` e de qualquer Hive customizada via `/hivemind settings` e `/hivemind settings hive <id>`.
 
 <https://ko-fi.com/iakee> — link de apoio voluntário disponível também nos menus in-game e metadados (`Mod Menu`).
 
@@ -194,7 +198,7 @@ Confirme exatamente as versões da tabela acima e teste sem outros mods além de
 
 ### Configuração não muda em servidor dedicado
 
-Edite `config/hivemind.properties` e execute `/hivemind settings reload` pelo console/RCON. O comando de jogador é deliberadamente bloqueado em servidor dedicado, inclusive para operadores.
+Alterações feitas na tela de opções a partir do menu principal aplicam-se apenas aos padrões locais de mundos Singleplayer/LAN que você hospedar. Para alterar um servidor dedicado, use `/hivemind settings` (ou `/hivemind settings hive <id>`) como operador/console/RCON, ou edite `config/hivemind.properties` e execute `/hivemind settings reload`. Jogadores sem OP não têm acesso aos comandos nem às regras de `world`.
 
 ### Itens mudaram ou foram dropados após desligar `sync*` ou trocar de equipe
 
@@ -209,10 +213,9 @@ Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suporta
 - cada jogador participa de apenas um hive group por vez (por design, via vínculo único de equipe no placar ou `default`), enquanto um mundo/servidor suporta de 0 a N hive groups simultâneos;
 - a cobertura automatizada de cliente valida a tela de opções (`HiveMindSettingsScreen` em 640×360, acoplamento de controles e rodapé) e estados puros de cliente em JUnit; HUD, TAB, áudio e variações visuais ainda exigem validação manual;
 - clientes vanilla e combinações com outros mods ainda não foram validados;
-- os 143 rascunhos de idioma experimentais não são distribuídos, possuem `206/230` chaves (faltam 24 chaves recentes de onboarding/join/menu além da terminologia pré-rename) e precisam de atualização/revisão/procedência para futura promoção;
+- os 143 rascunhos de idioma experimentais não são distribuídos, possuem `206` chaves legadas (`205` correspondentes às `335` chaves de referência, `130` pendentes e `1` chave legada extra) além da terminologia pré-rename, e precisam de atualização/revisão/procedência para futura promoção;
 - a autoria/origem dos PNGs está inventariada, mas aguarda declaração explícita do titular;
 - hive groups e inventários pessoais persistidos não são expurgados automaticamente (o expurgo é manual via `/hivemind cleanup dry-run|confirm`);
-- a homepage declarada nos metadados (`iakee.online`) não resolveu em DNS durante esta auditoria;
 - não há screenshots finais, changelog, notas de versão nem automação de publicação;
 - o ícone atual é um PNG 256×256 com fundo branco e lettering manual; sua adequação visual à loja ainda precisa de decisão do autor.
 
@@ -220,8 +223,7 @@ Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suporta
 
 1. Executar a matriz manual de cliente, áudio e multiplayer real ([docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md)) e validar compatibilidade com cliente vanilla/mods populares.
 2. Obter revisão humana antes de promover qualquer idioma experimental.
-4. Perfilar desempenho com grupos maiores (10–50 jogadores) e concluir a decomposição SOLID de `HiveMind`/`HiveMindConfig`.
-5. Produzir screenshots, ícone final, changelog e pipeline de release reproduzível.
+3. Produzir screenshots, ícone final, changelog e pipeline de release reproduzível.
 
 
 ## Contribuição
@@ -251,8 +253,8 @@ Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapp
 ## Checklist de publicação
 
 - [x] Build reproduzido localmente com Java 25.
-- [x] 69 GameTests obrigatórios, 31 testes JUnit e Client GameTest aprovados.
-- [x] README de pré-publicação criado.
+- [x] 79 GameTests de servidor, 51 testes JUnit (19 classes) e Client GameTests (incluindo multiplayer dedicado) aprovados.
+- [x] README de pré-publicação criado e atualizado.
 - [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
 - [x] URL do código-fonte verificada.
 - [x] Publicar apenas `en_us` e `pt_br`; validar JSON, cobertura e placeholders no CI.
@@ -261,7 +263,7 @@ Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapp
 - [ ] Confirmar direitos e origem dos PNGs inventariados.
 - [ ] Executar e registrar o roteiro manual de cliente/multiplayer real.
 - [ ] Validar cliente sem mod e uma matriz de compatibilidade.
-- [ ] Corrigir ou remover a homepage sem DNS.
+- [x] Corrigir ou remover a homepage sem DNS (substituída pelo repositório no GitHub em `fabric.mod.json`).
 - [ ] Criar screenshots e decidir o ícone final.
 - [ ] Criar changelog, notas de versão e política de suporte.
 - [ ] Fixar dependências de build reproduzíveis e revisar supply chain.

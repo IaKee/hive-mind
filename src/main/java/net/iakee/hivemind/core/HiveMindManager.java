@@ -1,13 +1,18 @@
 package net.iakee.hivemind.core;
 
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.service.HiveCleanupService;
 import net.iakee.hivemind.core.service.SocialEntityService;
+import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
+import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +21,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.MenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -25,6 +31,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.portal.TeleportTransition;
@@ -37,19 +44,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.function.DoubleSupplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Public facade for Hive Mind synchronization hooks.
  * Delegates all runtime state and domain logic to per-server {@link HiveMindCoordinator} services.
  */
 public final class HiveMindManager {
-    private static volatile java.util.function.DoubleSupplier clientReplicatedEffectFactorSupplier =
+    private static volatile DoubleSupplier clientReplicatedEffectFactorSupplier =
         () -> HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
 
     private HiveMindManager() {
     }
 
-    public static void setClientReplicatedEffectFactorSupplier(java.util.function.DoubleSupplier supplier) {
+    public static void setClientReplicatedEffectFactorSupplier(DoubleSupplier supplier) {
         clientReplicatedEffectFactorSupplier = supplier != null
             ? supplier
             : () -> HiveMindConfig.isSyncEffectsEnabled() ? HiveMindConfig.getAffinityFactorDouble() : 0.0D;
@@ -107,7 +116,7 @@ public final class HiveMindManager {
         return hive != null && hive.effectiveSettings().isFullAffinity();
     }
 
-    public static net.iakee.hivemind.config.HiveSettings effectiveSettingsForPlayer(ServerPlayer player) {
+    public static HiveSettings effectiveSettingsForPlayer(ServerPlayer player) {
         HiveMind hive = getHiveForPlayer(player);
         return hive != null ? hive.effectiveSettings() : HiveMindConfig.toHiveSettings();
     }
@@ -130,7 +139,7 @@ public final class HiveMindManager {
     public static void handleCreateHive(
         ServerPlayer player,
         String name,
-        net.iakee.hivemind.config.HivePrivacyMode privacyMode,
+        HivePrivacyMode privacyMode,
         String password
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
@@ -148,7 +157,7 @@ public final class HiveMindManager {
 
     public static void handleHiveAction(
         ServerPlayer player,
-        net.iakee.hivemind.network.HiveMindHiveActionPayload payload
+        HiveMindHiveActionPayload payload
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
@@ -159,7 +168,7 @@ public final class HiveMindManager {
     public static void handleUpdateHiveMeta(
         ServerPlayer player,
         String hiveId,
-        net.iakee.hivemind.config.HivePrivacyMode privacyMode,
+        HivePrivacyMode privacyMode,
         boolean changePassword,
         String newPassword
     ) {
@@ -172,7 +181,7 @@ public final class HiveMindManager {
     public static void handleUpdateSettings(
         ServerPlayer player,
         String targetHiveId,
-        net.iakee.hivemind.config.HiveSettings settings
+        HiveSettings settings
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
@@ -182,7 +191,7 @@ public final class HiveMindManager {
 
     public static void handleUpdateSettings(
         ServerPlayer player,
-        net.iakee.hivemind.network.HiveMindUpdateSettingsPayload payload
+        HiveMindUpdateSettingsPayload payload
     ) {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
@@ -286,7 +295,7 @@ public final class HiveMindManager {
         boolean persisted = HiveMindConfig.setBooleanSettingWithTransition(key, enabled, nextSlotSync ->
             coordinator.inventoryAndAmmo().prepareSlotSyncTransition(initiator, HiveMindConfig.getSlotSyncState(), nextSlotSync)
         );
-        coordinator.teamLifecycle().onConfigChanged();
+        coordinator.teamLifecycle().onConfigChanged(initiator);
         return persisted;
     }
 
@@ -321,9 +330,53 @@ public final class HiveMindManager {
     }
 
     public static void onConfigChanged(@Nullable MinecraftServer server) {
+        onConfigChanged(server, null);
+    }
+
+    public static void onConfigChanged(@Nullable MinecraftServer server, @Nullable ServerPlayer initiator) {
         if (server != null) {
-            HiveMindCoordinator.getOrCreate(server).teamLifecycle().onConfigChanged();
+            HiveMindCoordinator.getOrCreate(server).teamLifecycle().onConfigChanged(initiator);
         }
+    }
+
+    public static @Nullable String resolveCommandTargetHiveId(MinecraftServer server, String rawHiveId) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().resolveCommandTargetHiveId(rawHiveId);
+    }
+
+    public static List<String> getCommandHiveSuggestions(MinecraftServer server) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().getCommandHiveSuggestions();
+    }
+
+    public static HiveSettings getEffectiveSettingsForHive(MinecraftServer server, String hiveId) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().getEffectiveSettingsForHive(hiveId);
+    }
+
+    public static boolean isHiveCustomSettings(MinecraftServer server, String hiveId) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().isHiveCustomSettings(hiveId);
+    }
+
+    public static @Nullable HiveSettings updateHiveSettingsFromCommand(
+        MinecraftServer server,
+        @Nullable ServerPlayer initiator,
+        String hiveId,
+        UnaryOperator<HiveSettings> updater
+    ) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().updateHiveSettingsFromCommand(
+            hiveId,
+            initiator,
+            updater
+        );
+    }
+
+    public static boolean clearHiveCustomSettingsFromCommand(
+        MinecraftServer server,
+        @Nullable ServerPlayer initiator,
+        String hiveId
+    ) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().clearHiveCustomSettingsFromCommand(
+            hiveId,
+            initiator
+        );
     }
 
     public static void beginTeamMutation(MinecraftServer server) {
@@ -376,6 +429,36 @@ public final class HiveMindManager {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
             coordinator.inventoryAndAmmo().broadcastInventoryChanges(source);
+        }
+    }
+
+    public static void onPlayerOpenedMenu(
+        ServerPlayer opener,
+        @Nullable MenuProvider provider,
+        @Nullable AbstractContainerMenu openedMenu
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(opener);
+        if (coordinator != null) {
+            coordinator.sharedStorage().onPlayerOpenedMenu(opener, provider, openedMenu);
+        }
+    }
+
+    public static boolean shouldRejectStaleContainerClick(ServerPlayer player, ServerboundContainerClickPacket packet) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        return coordinator != null && coordinator.sharedStorage().shouldRejectStaleContainerClick(player, packet);
+    }
+
+    public static void onAfterContainerClick(ServerPlayer source) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(source);
+        if (coordinator != null) {
+            coordinator.sharedStorage().onAfterContainerClick(source);
+        }
+    }
+
+    public static void onPlayerClosedContainer(ServerPlayer player) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.sharedStorage().onPlayerClosedContainer(player);
         }
     }
 
@@ -720,7 +803,7 @@ public final class HiveMindManager {
         }
     }
 
-    public static void onPlayerEquippedItemBroken(ServerPlayer source, ItemStack brokenItem, net.minecraft.world.entity.EquipmentSlot inSlot) {
+    public static void onPlayerEquippedItemBroken(ServerPlayer source, ItemStack brokenItem, EquipmentSlot inSlot) {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
             coordinator.audioSync().onPlayerEquippedItemBroken(source, brokenItem, inSlot);

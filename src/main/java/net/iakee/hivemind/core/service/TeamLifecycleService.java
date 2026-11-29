@@ -21,6 +21,7 @@ import net.iakee.hivemind.core.PersonalInventoryState;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
 import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.core.Direction;
 import net.minecraft.core.NonNullList;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
@@ -38,9 +39,11 @@ import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -56,7 +59,7 @@ public final class TeamLifecycleService {
     private static final long ACTIVITY_TOUCH_INTERVAL_TICKS = 200L;
 
     private final HiveMindContexts.TeamLifecycle ctx;
-    private final java.util.Set<UUID> joinAnnouncedPlayers = new java.util.HashSet<>();
+    private final Set<UUID> joinAnnouncedPlayers = new HashSet<>();
 
     public TeamLifecycleService(HiveMindContexts.TeamLifecycle ctx) {
         this.ctx = ctx;
@@ -148,12 +151,12 @@ public final class TeamLifecycleService {
         for (ServerPlayer other : viewer.level().players()) {
             HiveLivingEntityAccess access = (HiveLivingEntityAccess) other;
             boolean groundSleeping = access.hivemind$isGroundSleeping();
-            net.minecraft.core.Direction orientation = access.hivemind$getGroundSleepOrientation();
+            Direction orientation = access.hivemind$getGroundSleepOrientation();
             HiveMindNetworking.sendGroundSleepUpdateToViewer(
                 viewer,
                 other,
                 groundSleeping,
-                orientation != null ? orientation : net.minecraft.core.Direction.NORTH
+                orientation != null ? orientation : Direction.NORTH
             );
         }
     }
@@ -359,6 +362,7 @@ public final class TeamLifecycleService {
     }
 
     public void detachPlayer(ServerPlayer player) {
+        this.ctx.sharedStorage().onPlayerDetached(player);
         this.ctx.unindexAttachedPlayer(player);
         this.ctx.replicatedCoarseEffects().remove(player.getUUID());
         this.ctx.effectSync().clearReplicatedEffectsFromPlayer(player);
@@ -531,7 +535,7 @@ public final class TeamLifecycleService {
                 }
                 this.ctx.pendingDamageSources().remove(player.getUUID());
                 if (!player.isDeadOrDying()) {
-                    player.doCloseContainer();
+                    player.closeContainer();
                 }
                 detachPlayer(player);
                 attachPlayer(player, false, true);
@@ -591,6 +595,7 @@ public final class TeamLifecycleService {
             }
         }
         data.setDirty();
+        this.ctx.sharedStorage().onConfigChanged();
         this.ctx.effectSync().syncTranslucencyIfChanged();
         this.ctx.hiveManagement().syncStateToAll();
     }
@@ -608,6 +613,7 @@ public final class TeamLifecycleService {
             nextSettings.slotSyncState()
         );
         applySettingsTransitionForHive(hive, initiator, nextSettings);
+        this.ctx.sharedStorage().onHiveSettingsChanged(hive);
         String hiveId = hive.getId();
         for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
             resyncPlayerFromHive(member, false);
@@ -778,6 +784,7 @@ public final class TeamLifecycleService {
                 }
             }
         }
+        this.ctx.sharedStorage().onEndServerTick();
         this.ctx.inventoryAndAmmo().flushDeferredHeldItemSyncs();
         this.ctx.effectSync().syncTranslucencyIfChanged();
         this.ctx.hiveManagement().onEndServerTick(gameTime);

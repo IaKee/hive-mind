@@ -12,6 +12,7 @@ import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientOnboardingToastController;
+import net.iakee.hivemind.client.ClientSharedStorageState;
 import net.iakee.hivemind.client.HiveMindHudOverlay;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.network.HiveMindAirFeedPayload;
@@ -20,6 +21,7 @@ import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
 import net.iakee.hivemind.network.HiveMindFoodFeedPayload;
 import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
+import net.iakee.hivemind.network.HiveMindSharedStoragePayload;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.iakee.hivemind.network.HiveMindTranslucencySyncPayload;
 import net.iakee.hivemind.network.HiveMindUnderwaterSyncPayload;
@@ -79,6 +81,10 @@ public class HiveMindClient implements ClientModInitializer {
             HiveMindOnboardingPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientOnboardingToastController.enqueue(payload))
         );
+        ClientPlayNetworking.registerGlobalReceiver(
+            HiveMindSharedStoragePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientSharedStorageState.update(payload))
+        );
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ClientOnboardingToastController.tick(client);
@@ -98,6 +104,7 @@ public class HiveMindClient implements ClientModInitializer {
             ClientGroundSleepState.reset();
             ClientHudFeedState.reset();
             ClientOnboardingToastController.reset();
+            ClientSharedStorageState.reset();
         });
     }
 }

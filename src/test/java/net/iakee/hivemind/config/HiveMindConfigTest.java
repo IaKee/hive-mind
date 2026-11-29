@@ -41,6 +41,7 @@ class HiveMindConfigTest {
         assertFalse(Files.exists(HiveMindConfig.getBackupPath(configPath)));
         assertEquals(100, HiveMindConfig.getAffinityPercent());
         assertTrue(HiveMindConfig.isVisitorTutorialToastsEnabled());
+        assertFalse(HiveMindConfig.isSharedStorageEnabled());
     }
 
     @Test
@@ -129,6 +130,7 @@ class HiveMindConfigTest {
         String[] invalidConfigurations = {
             "visitorTutorialToasts=perhaps\n",
             "syncHotbar=perhaps\n",
+            "sharedStorage=perhaps\n",
             "syncAdvancements=perhaps\n",
             "sharedMobSoundFilter=unknown\n",
             "sharedMobSoundVolume=101\n",

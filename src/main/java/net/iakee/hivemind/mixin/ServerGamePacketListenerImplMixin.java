@@ -35,9 +35,16 @@ public class ServerGamePacketListenerImplMixin {
         return original.call(instance);
     }
 
+    @Inject(method = "handleContainerClick", at = @At("HEAD"), cancellable = true)
+    private void hivemind$guardConcurrentContainerClick(ServerboundContainerClickPacket packet, CallbackInfo ci) {
+        if (HiveMindManager.shouldRejectStaleContainerClick(this.player, packet)) {
+            ci.cancel();
+        }
+    }
+
     @Inject(method = "handleContainerClick", at = @At("RETURN"))
     private void hivemind$afterContainerClick(ServerboundContainerClickPacket packet, CallbackInfo ci) {
-        HiveMindManager.broadcastInventoryChanges(this.player);
+        HiveMindManager.onAfterContainerClick(this.player);
     }
 
     @Inject(method = "handleSetCreativeModeSlot", at = @At("RETURN"))

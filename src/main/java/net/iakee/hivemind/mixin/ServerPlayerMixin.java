@@ -18,6 +18,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.Unit;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.MenuProvider;
 import net.minecraft.world.attribute.BedRule;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
@@ -34,8 +36,23 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.OptionalInt;
+
 @Mixin(ServerPlayer.class)
 public class ServerPlayerMixin {
+    @Inject(method = "openMenu", at = @At("RETURN"))
+    private void hivemind$onAfterOpenMenu(@Nullable MenuProvider provider, CallbackInfoReturnable<OptionalInt> cir) {
+        if (cir.getReturnValue() != null && cir.getReturnValue().isPresent()) {
+            ServerPlayer self = (ServerPlayer) (Object) this;
+            HiveMindManager.onPlayerOpenedMenu(self, provider, self.containerMenu);
+        }
+    }
+
+    @Inject(method = "doCloseContainer", at = @At("RETURN"))
+    private void hivemind$onAfterDoCloseContainer(CallbackInfo ci) {
+        HiveMindManager.onPlayerClosedContainer((ServerPlayer) (Object) this);
+    }
+
     @Inject(method = "tickRegeneration", at = @At("HEAD"), cancellable = true)
     private void hivemind$guardPeacefulRegen(
         CallbackInfo ci,

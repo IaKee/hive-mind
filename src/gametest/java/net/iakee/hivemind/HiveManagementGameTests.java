@@ -669,4 +669,81 @@ public final class HiveManagementGameTests {
             }
         }
     }
+
+    @GameTest
+    public void adminCommandHiveSettingsInspectEditAndInheritWork(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = helper.getLevel();
+        ServerPlayer leader = spawnTestPlayer(server, level, "CmdLeader");
+        String hiveId = HiveMindData.TEAM_HIVE_PREFIX + "CmdHive";
+        int prevAffinity = HiveMindConfig.getAffinityPercent();
+        boolean prevHotbar = HiveMindConfig.isSyncHotbarEnabled();
+
+        try {
+            HiveMindManager.handleCreateHive(leader, "CmdHive", HivePrivacyMode.OPEN, "");
+            HiveMind hive = HiveMindData.get(server).getIfPresent(hiveId);
+            helper.assertTrue(hive != null && hive.isCustomSettings(), "Created GUI hive must start with snapshotted custom settings");
+
+            var commands = server.getCommands();
+            var source = server.createCommandSourceStack();
+
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive");
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive affinity 65");
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive syncHotbar false");
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive hungerWeight 1.5");
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive lavaDamageMode nx");
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive sharedMobSoundFilter hostile");
+            commands.performPrefixedCommand(source, "hivemind settings hive \"team:CmdHive\" sharedMobSoundVolume 40");
+
+            helper.assertTrue(hive.isCustomSettings(), "Per-hive command edits must enable customSettings");
+            HiveSettings updated = hive.effectiveSettings();
+            helper.assertTrue(updated.affinity() == 65, "Per-hive affinity must update to 65");
+            helper.assertFalse(updated.syncHotbar(), "Per-hive syncHotbar must update to false");
+            helper.assertTrue(Math.abs(updated.hungerWeight() - 1.5F) < 0.01F, "Per-hive hungerWeight must update to 1.5");
+            helper.assertTrue(
+                updated.lavaDamageMode() == HiveMindConfig.MultiMemberScalingMode.MULTIPLICATIVE,
+                "Per-hive lavaDamageMode must update to nx"
+            );
+            helper.assertTrue(
+                updated.sharedMobSoundFilter() == HiveMindConfig.MobSoundFilter.HOSTILE,
+                "Per-hive sharedMobSoundFilter must update to hostile"
+            );
+            helper.assertTrue(updated.sharedMobSoundVolume() == 40, "Quoted team:CmdHive syntax must update volume to 40");
+            helper.assertTrue(
+                HiveMindConfig.getAffinityPercent() == prevAffinity && HiveMindConfig.isSyncHotbarEnabled() == prevHotbar,
+                "Per-hive command edits must not mutate global HiveMindConfig"
+            );
+
+            commands.performPrefixedCommand(source, "hivemind settings hive CmdHive inherit");
+            helper.assertFalse(hive.isCustomSettings(), "inherit subcommand must clear customSettings");
+            helper.assertTrue(
+                hive.effectiveSettings().affinity() == prevAffinity && hive.effectiveSettings().syncHotbar() == prevHotbar,
+                "Hive must inherit global settings again after inherit"
+            );
+
+            commands.performPrefixedCommand(source, "hivemind settings hive nonexistentHive affinity 50");
+            helper.assertTrue(
+                HiveMindData.get(server).getIfPresent(HiveMindData.TEAM_HIVE_PREFIX + "nonexistentHive") == null,
+                "Targeting nonexistent hive must not create a hive"
+            );
+
+            commands.performPrefixedCommand(source, "hivemind settings hive default affinity 80");
+            helper.assertTrue(
+                HiveMindConfig.getAffinityPercent() == 80,
+                "Targeting 'default' hive via command must update global HiveMindConfig"
+            );
+
+            helper.succeed();
+        } finally {
+            HiveMindConfig.setAffinityPercent(prevAffinity);
+            HiveMindConfig.setSyncHotbar(prevHotbar);
+            HiveMindManager.onConfigChanged(server);
+            cleanupPlayers(server, leader);
+            var team = server.getScoreboard().getPlayerTeam("CmdHive");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(hiveId);
+        }
+    }
 }

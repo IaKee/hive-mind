@@ -3,25 +3,33 @@ package net.iakee.hivemind.command;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindData;
-import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.core.HiveMindLang;
+import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.core.service.HiveCleanupService;
+import net.iakee.hivemind.core.service.HiveManagementService;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /**
@@ -40,95 +48,7 @@ public final class HiveMindCommand {
                     .requires(HiveMindCommand::canUseCommands)
                     .then(Commands.literal("status").executes(HiveMindCommand::executeStatus))
                     .then(Commands.literal("list").executes(HiveMindCommand::executeList))
-                    .then(
-                        Commands.literal("settings")
-                            .requires(HiveMindCommand::canEditSettings)
-                            .executes(HiveMindCommand::executeSettingsStatus)
-                            .then(boolSetting(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS))
-                            .then(boolSetting(HiveMindConfig.KEY_SHARED_KNOCKBACK))
-                            .then(boolSetting(HiveMindConfig.KEY_SHARED_ENDER_PEARL))
-                            .then(boolSetting(HiveMindConfig.KEY_SHARED_PORTALS))
-                            .then(boolSetting(HiveMindConfig.KEY_UNDERWATER_MUFFLE))
-                            .then(boolSetting(HiveMindConfig.KEY_SHARED_MOB_SOUNDS))
-                            .then(boolSetting(HiveMindConfig.KEY_SHARED_CAVE_SOUNDS))
-                            .then(mobSoundFilterSetting())
-                            .then(
-                                Commands.literal(HiveMindConfig.KEY_SHARED_MOB_SOUND_VOLUME)
-                                    .executes(HiveMindCommand::executeSettingsStatus)
-                                    .then(
-                                        Commands.argument(
-                                            "percent",
-                                            IntegerArgumentType.integer(
-                                                HiveMindConfig.MIN_SHARED_MOB_SOUND_VOLUME,
-                                                HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME
-                                            )
-                                        ).executes(HiveMindCommand::executeSetSharedMobSoundVolume)
-                                    )
-                            )
-                            .then(boolSetting(HiveMindConfig.KEY_COMUNISM))
-                            .then(boolSetting(HiveMindConfig.KEY_FRIENDLY_PETS))
-                            .then(boolSetting(HiveMindConfig.KEY_EXCLUDE_CREATIVE_FROM_DEATH))
-                            .then(boolSetting(HiveMindConfig.KEY_WIPE_CREATIVE_INVENTORY_ON_DEATH))
-                            .then(boolSetting(HiveMindConfig.KEY_RANDOM_DEATH_LOOT))
-                            .then(scalingModeSetting(
-                                HiveMindConfig.KEY_LAVA_DAMAGE_MODE,
-                                HiveMindConfig::getLavaDamageMode,
-                                HiveMindConfig::setLavaDamageMode
-                            ))
-                            .then(scalingModeSetting(
-                                HiveMindConfig.KEY_UNDERWATER_BREATH_MODE,
-                                HiveMindConfig::getUnderwaterBreathMode,
-                                HiveMindConfig::setUnderwaterBreathMode
-                            ))
-                            .then(scalingModeSetting(
-                                HiveMindConfig.KEY_DOT_DAMAGE_MODE,
-                                HiveMindConfig::getDotDamageMode,
-                                HiveMindConfig::setDotDamageMode
-                            ))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_EFFECTS))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_ADVANCEMENTS))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_HOTBAR))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_HELMET))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_CHESTPLATE))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_LEGGINGS))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_BOOTS))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND))
-                            .then(boolSetting(HiveMindConfig.KEY_SYNC_OFF_HAND))
-                            .then(
-                                Commands.literal("hungerWeight")
-                                    .executes(HiveMindCommand::executeSettingsStatus)
-                                    .then(
-                                        Commands.argument(
-                                            "weight",
-                                            FloatArgumentType.floatArg(HiveMindConfig.MIN_HUNGER_WEIGHT, HiveMindConfig.MAX_HUNGER_WEIGHT)
-                                        ).executes(HiveMindCommand::executeSetHungerWeight)
-                                    )
-                            )
-                            .then(
-                                Commands.literal("xpWeight")
-                                    .executes(HiveMindCommand::executeSettingsStatus)
-                                    .then(
-                                        Commands.argument(
-                                            "weight",
-                                            FloatArgumentType.floatArg(HiveMindConfig.MIN_XP_WEIGHT, HiveMindConfig.MAX_XP_WEIGHT)
-                                        ).executes(HiveMindCommand::executeSetXpWeight)
-                                    )
-                            )
-                            .then(
-                                Commands.literal("affinity")
-                                    .executes(HiveMindCommand::executeSettingsStatus)
-                                    .then(
-                                        Commands.argument(
-                                            "percent",
-                                            IntegerArgumentType.integer(HiveMindConfig.MIN_AFFINITY, HiveMindConfig.MAX_AFFINITY)
-                                        ).executes(HiveMindCommand::executeSetAffinity)
-                                    )
-                            )
-                            .then(
-                                Commands.literal("reload")
-                                    .executes(HiveMindCommand::executeReloadSettings)
-                            )
-                    )
+                    .then(buildSettingsCommand())
                     .then(
                         Commands.literal("cleanup")
                             .requires(HiveMindCommand::canEditSettings)
@@ -175,30 +95,202 @@ public final class HiveMindCommand {
         );
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> boolSetting(String key) {
+    private static LiteralArgumentBuilder<CommandSourceStack> buildSettingsCommand() {
+        var hiveArg = Commands.argument("hiveId", StringArgumentType.string())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                HiveMindManager.getCommandHiveSuggestions(context.getSource().getServer()),
+                builder
+            ))
+            .executes(context -> executeSettingsStatus(context, StringArgumentType.getString(context, "hiveId")))
+            .then(
+                Commands.literal("inherit")
+                    .executes(HiveMindCommand::executeInheritGlobalSettings)
+            );
+        attachPerHiveSettingNodes(hiveArg, true);
+
+        LiteralArgumentBuilder<CommandSourceStack> settingsRoot = Commands.literal("settings")
+            .requires(HiveMindCommand::canEditSettings)
+            .executes(context -> executeSettingsStatus(context, null))
+            .then(boolSetting(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, false))
+            .then(Commands.literal("reload").executes(HiveMindCommand::executeReloadSettings))
+            .then(Commands.literal("hive").then(hiveArg));
+        attachPerHiveSettingNodes(settingsRoot, false);
+        return settingsRoot;
+    }
+
+    private static <T extends ArgumentBuilder<CommandSourceStack, T>> void attachPerHiveSettingNodes(
+        ArgumentBuilder<CommandSourceStack, T> parent,
+        boolean perHive
+    ) {
+        parent
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_KNOCKBACK, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_ENDER_PEARL, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_PORTALS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_UNDERWATER_MUFFLE, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_MOB_SOUNDS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_CAVE_SOUNDS, perHive))
+            .then(mobSoundFilterSetting(perHive))
+            .then(
+                Commands.literal(HiveMindConfig.KEY_SHARED_MOB_SOUND_VOLUME)
+                    .executes(context -> executeSettingQuery(context, perHive))
+                    .then(
+                        Commands.argument(
+                            "percent",
+                            IntegerArgumentType.integer(
+                                HiveMindConfig.MIN_SHARED_MOB_SOUND_VOLUME,
+                                HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME
+                            )
+                        ).executes(context -> executeSetSharedMobSoundVolume(context, perHive))
+                    )
+            )
+            .then(boolSetting(HiveMindConfig.KEY_COMUNISM, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_FRIENDLY_PETS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_EXCLUDE_CREATIVE_FROM_DEATH, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_WIPE_CREATIVE_INVENTORY_ON_DEATH, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_RANDOM_DEATH_LOOT, perHive))
+            .then(scalingModeSetting(
+                HiveMindConfig.KEY_LAVA_DAMAGE_MODE,
+                perHive,
+                HiveMindConfig::getLavaDamageMode,
+                HiveMindConfig::setLavaDamageMode,
+                HiveSettings::lavaDamageMode
+            ))
+            .then(scalingModeSetting(
+                HiveMindConfig.KEY_UNDERWATER_BREATH_MODE,
+                perHive,
+                HiveMindConfig::getUnderwaterBreathMode,
+                HiveMindConfig::setUnderwaterBreathMode,
+                HiveSettings::underwaterBreathMode
+            ))
+            .then(scalingModeSetting(
+                HiveMindConfig.KEY_DOT_DAMAGE_MODE,
+                perHive,
+                HiveMindConfig::getDotDamageMode,
+                HiveMindConfig::setDotDamageMode,
+                HiveSettings::dotDamageMode
+            ))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_EFFECTS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_ADVANCEMENTS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_HOTBAR, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_HELMET, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_CHESTPLATE, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_LEGGINGS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_BOOTS, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SYNC_OFF_HAND, perHive))
+            .then(boolSetting(HiveMindConfig.KEY_SHARED_STORAGE, perHive))
+            .then(
+                Commands.literal("hungerWeight")
+                    .executes(context -> executeSettingQuery(context, perHive))
+                    .then(
+                        Commands.argument(
+                            "weight",
+                            FloatArgumentType.floatArg(HiveMindConfig.MIN_HUNGER_WEIGHT, HiveMindConfig.MAX_HUNGER_WEIGHT)
+                        ).executes(context -> executeSetHungerWeight(context, perHive))
+                    )
+            )
+            .then(
+                Commands.literal("xpWeight")
+                    .executes(context -> executeSettingQuery(context, perHive))
+                    .then(
+                        Commands.argument(
+                            "weight",
+                            FloatArgumentType.floatArg(HiveMindConfig.MIN_XP_WEIGHT, HiveMindConfig.MAX_XP_WEIGHT)
+                        ).executes(context -> executeSetXpWeight(context, perHive))
+                    )
+            )
+            .then(
+                Commands.literal("affinity")
+                    .executes(context -> executeSettingQuery(context, perHive))
+                    .then(
+                        Commands.argument(
+                            "percent",
+                            IntegerArgumentType.integer(HiveMindConfig.MIN_AFFINITY, HiveMindConfig.MAX_AFFINITY)
+                        ).executes(context -> executeSetAffinity(context, perHive))
+                    )
+            );
+    }
+
+    private static int executeSettingQuery(CommandContext<CommandSourceStack> context, boolean perHive) {
+        return executeSettingsStatus(context, perHive ? StringArgumentType.getString(context, "hiveId") : null);
+    }
+
+    private static @Nullable String resolveCommandTargetHive(CommandContext<CommandSourceStack> context, boolean perHive) {
+        if (!perHive) {
+            return HiveMindData.DEFAULT_HIVE_ID;
+        }
+        String rawHiveId = StringArgumentType.getString(context, "hiveId");
+        String resolved = HiveMindManager.resolveCommandTargetHiveId(context.getSource().getServer(), rawHiveId);
+        if (resolved == null) {
+            reportHiveNotFound(context);
+            return null;
+        }
+        return resolved;
+    }
+
+    private static @Nullable ServerPlayer commandInitiator(CommandContext<CommandSourceStack> context) {
+        return context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
+    }
+
+    private static void sendSettingUpdated(
+        CommandContext<CommandSourceStack> context,
+        @Nullable String perHiveId,
+        String key,
+        Component valueComponent,
+        boolean percent
+    ) {
+        Component message;
+        if (perHiveId != null) {
+            String hiveLabel = HiveManagementService.displayName(perHiveId);
+            message = percent
+                ? HiveMindLang.translatable("hivemind.command.hive_setting_updated.percent", hiveLabel, key, valueComponent)
+                : HiveMindLang.translatable("hivemind.command.hive_setting_updated", hiveLabel, key, valueComponent);
+        } else {
+            message = percent
+                ? HiveMindLang.translatable("hivemind.command.setting_updated.percent", key, valueComponent)
+                : HiveMindLang.translatable("hivemind.command.setting_updated", key, valueComponent);
+        }
+        context.getSource().sendSuccess(
+            () -> HiveMindLang.localizeForSource(message, context.getSource()),
+            true
+        );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> boolSetting(String key, boolean perHive) {
         return Commands.literal(key)
-            .executes(HiveMindCommand::executeSettingsStatus)
+            .executes(context -> executeSettingQuery(context, perHive))
             .then(
                 Commands.argument("enabled", BoolArgumentType.bool())
                     .executes(context -> {
-                        boolean enabled = BoolArgumentType.getBool(context, "enabled");
-                        ServerPlayer initiator = context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
-                        boolean persisted = HiveMindManager.applyBooleanSetting(
-                            context.getSource().getServer(), initiator, key, enabled
-                        );
-                        if (!persisted) {
-                            return reportSaveFailure(context);
+                        String targetHiveId = resolveCommandTargetHive(context, perHive);
+                        if (targetHiveId == null) {
+                            return 0;
                         }
-                        context.getSource().sendSuccess(
-                            () -> HiveMindLang.localizeForSource(
-                                HiveMindLang.translatable(
-                                    "hivemind.command.setting_updated",
-                                    key,
-                                    HiveMindLang.translatable(enabled ? "hivemind.command.on" : "hivemind.command.off")
-                                ),
-                                context.getSource()
-                            ),
-                            true
+                        boolean enabled = BoolArgumentType.getBool(context, "enabled");
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+                            boolean persisted = HiveMindManager.applyBooleanSetting(server, initiator, key, enabled);
+                            if (!persisted) {
+                                return reportSaveFailure(context);
+                            }
+                        } else {
+                            HiveSettings updated = HiveMindManager.updateHiveSettingsFromCommand(
+                                server,
+                                initiator,
+                                targetHiveId,
+                                settings -> settings.withBooleanSetting(key, enabled)
+                            );
+                            if (updated == null) {
+                                return reportHiveNotFound(context);
+                            }
+                        }
+                        sendSettingUpdated(
+                            context,
+                            perHive ? targetHiveId : null,
+                            key,
+                            HiveMindLang.translatable(enabled ? "hivemind.command.on" : "hivemind.command.off"),
+                            false
                         );
                         return 1;
                     })
@@ -207,31 +299,49 @@ public final class HiveMindCommand {
 
     private static LiteralArgumentBuilder<CommandSourceStack> scalingModeSetting(
         String key,
-        java.util.function.Supplier<HiveMindConfig.MultiMemberScalingMode> getter,
-        Function<HiveMindConfig.MultiMemberScalingMode, Boolean> setter
+        boolean perHive,
+        Supplier<HiveMindConfig.MultiMemberScalingMode> globalGetter,
+        Function<HiveMindConfig.MultiMemberScalingMode, Boolean> globalSetter,
+        Function<HiveSettings, HiveMindConfig.MultiMemberScalingMode> hiveGetter
     ) {
         LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(key)
-            .executes(HiveMindCommand::executeSettingsStatus);
+            .executes(context -> executeSettingQuery(context, perHive));
         for (HiveMindConfig.MultiMemberScalingMode mode : HiveMindConfig.MultiMemberScalingMode.values()) {
             builder.then(
                 Commands.literal(mode.configValue())
                     .executes(context -> {
-                        boolean persisted = setter.apply(mode);
-                        HiveMindConfig.MultiMemberScalingMode updated = getter.get();
-                        HiveMindManager.onConfigChanged(context.getSource().getServer());
-                        if (!persisted) {
-                            return reportSaveFailure(context);
+                        String targetHiveId = resolveCommandTargetHive(context, perHive);
+                        if (targetHiveId == null) {
+                            return 0;
                         }
-                        context.getSource().sendSuccess(
-                            () -> HiveMindLang.localizeForSource(
-                                HiveMindLang.translatable(
-                                    "hivemind.command.setting_updated",
-                                    key,
-                                    HiveMindLang.translatable(updated.translationKey())
-                                ),
-                                context.getSource()
-                            ),
-                            true
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        HiveMindConfig.MultiMemberScalingMode updated;
+                        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+                            boolean persisted = globalSetter.apply(mode);
+                            updated = globalGetter.get();
+                            HiveMindManager.onConfigChanged(server, initiator);
+                            if (!persisted) {
+                                return reportSaveFailure(context);
+                            }
+                        } else {
+                            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                                server,
+                                initiator,
+                                targetHiveId,
+                                settings -> settings.withScalingModeSetting(key, mode)
+                            );
+                            if (result == null) {
+                                return reportHiveNotFound(context);
+                            }
+                            updated = hiveGetter.apply(result);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            perHive ? targetHiveId : null,
+                            key,
+                            HiveMindLang.translatable(updated.translationKey()),
+                            false
                         );
                         return 1;
                     })
@@ -240,29 +350,45 @@ public final class HiveMindCommand {
         return builder;
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> mobSoundFilterSetting() {
+    private static LiteralArgumentBuilder<CommandSourceStack> mobSoundFilterSetting(boolean perHive) {
         LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(HiveMindConfig.KEY_SHARED_MOB_SOUND_FILTER)
-            .executes(HiveMindCommand::executeSettingsStatus);
+            .executes(context -> executeSettingQuery(context, perHive));
         for (HiveMindConfig.MobSoundFilter filter : HiveMindConfig.MobSoundFilter.values()) {
             builder.then(
                 Commands.literal(filter.configValue())
                     .executes(context -> {
-                        boolean persisted = HiveMindConfig.setSharedMobSoundFilter(filter);
-                        HiveMindConfig.MobSoundFilter updated = HiveMindConfig.getSharedMobSoundFilter();
-                        HiveMindManager.onConfigChanged(context.getSource().getServer());
-                        if (!persisted) {
-                            return reportSaveFailure(context);
+                        String targetHiveId = resolveCommandTargetHive(context, perHive);
+                        if (targetHiveId == null) {
+                            return 0;
                         }
-                        context.getSource().sendSuccess(
-                            () -> HiveMindLang.localizeForSource(
-                                HiveMindLang.translatable(
-                                    "hivemind.command.setting_updated",
-                                    HiveMindConfig.KEY_SHARED_MOB_SOUND_FILTER,
-                                    HiveMindLang.translatable(updated.translationKey())
-                                ),
-                                context.getSource()
-                            ),
-                            true
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        HiveMindConfig.MobSoundFilter updated;
+                        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+                            boolean persisted = HiveMindConfig.setSharedMobSoundFilter(filter);
+                            updated = HiveMindConfig.getSharedMobSoundFilter();
+                            HiveMindManager.onConfigChanged(server, initiator);
+                            if (!persisted) {
+                                return reportSaveFailure(context);
+                            }
+                        } else {
+                            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                                server,
+                                initiator,
+                                targetHiveId,
+                                settings -> settings.withSharedMobSoundFilter(filter)
+                            );
+                            if (result == null) {
+                                return reportHiveNotFound(context);
+                            }
+                            updated = result.sharedMobSoundFilter();
+                        }
+                        sendSettingUpdated(
+                            context,
+                            perHive ? targetHiveId : null,
+                            HiveMindConfig.KEY_SHARED_MOB_SOUND_FILTER,
+                            HiveMindLang.translatable(updated.translationKey()),
+                            false
                         );
                         return 1;
                     })
@@ -271,19 +397,39 @@ public final class HiveMindCommand {
         return builder;
     }
 
-    private static int executeSetSharedMobSoundVolume(CommandContext<CommandSourceStack> context) {
-        int percent = IntegerArgumentType.getInteger(context, "percent");
-        boolean persisted = HiveMindConfig.setSharedMobSoundVolumePercent(percent);
-        int updated = HiveMindConfig.getSharedMobSoundVolumePercent();
-        HiveMindManager.onConfigChanged(context.getSource().getServer());
-        if (!persisted) {
-            return reportSaveFailure(context);
+    private static int executeSetSharedMobSoundVolume(CommandContext<CommandSourceStack> context, boolean perHive) {
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
         }
-        context.getSource().sendSuccess(
-            () -> HiveMindLang.localizeForSource(
-                HiveMindLang.translatable("hivemind.command.setting_updated.percent", HiveMindConfig.KEY_SHARED_MOB_SOUND_VOLUME, updated),
-                context.getSource()
-            ),
+        int percent = IntegerArgumentType.getInteger(context, "percent");
+        MinecraftServer server = context.getSource().getServer();
+        ServerPlayer initiator = commandInitiator(context);
+        int updated;
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+            boolean persisted = HiveMindConfig.setSharedMobSoundVolumePercent(percent);
+            updated = HiveMindConfig.getSharedMobSoundVolumePercent();
+            HiveMindManager.onConfigChanged(server, initiator);
+            if (!persisted) {
+                return reportSaveFailure(context);
+            }
+        } else {
+            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                server,
+                initiator,
+                targetHiveId,
+                settings -> settings.withSharedMobSoundVolume(percent)
+            );
+            if (result == null) {
+                return reportHiveNotFound(context);
+            }
+            updated = result.sharedMobSoundVolume();
+        }
+        sendSettingUpdated(
+            context,
+            perHive ? targetHiveId : null,
+            HiveMindConfig.KEY_SHARED_MOB_SOUND_VOLUME,
+            Component.literal(Integer.toString(updated)),
             true
         );
         return 1;
@@ -334,13 +480,17 @@ public final class HiveMindCommand {
         return canUseCommands(source);
     }
 
-    private static MutableComponent formatSettingsSummary() {
+    private static MutableComponent formatSettingsSummary(
+        HiveSettings settings,
+        boolean includeVisitorToasts,
+        boolean visitorTutorialToastsEnabled
+    ) {
         MutableComponent summary = Component.empty()
             .append(HiveMindLang.translatable(
                 "hivemind.settings.affinity",
-                HiveMindConfig.getAffinityPercent(),
+                settings.affinity(),
                 HiveMindLang.translatable(
-                    HiveMindConfig.getAffinityPercent() == HiveMindConfig.MAX_AFFINITY
+                    settings.isFullAffinity()
                         ? "hivemind.settings.affinity.linked_tag"
                         : "hivemind.settings.affinity.unlinked_tag"
                 )
@@ -348,56 +498,59 @@ public final class HiveMindCommand {
             .append(" | ")
             .append(HiveMindLang.translatable(
                 "hivemind.settings.hunger_weight",
-                String.format(Locale.ROOT, "%.2f", HiveMindConfig.getHungerWeight())
+                String.format(Locale.ROOT, "%.2f", settings.hungerWeight())
             ))
             .append(" | ")
             .append(HiveMindLang.translatable(
                 "hivemind.settings.xp_weight",
-                String.format(Locale.ROOT, "%.2f", HiveMindConfig.getXpWeight())
+                String.format(Locale.ROOT, "%.2f", settings.xpWeight())
             ));
 
-        appendSettingStatus(summary, "hivemind.settings.visitor_toasts", HiveMindConfig.isVisitorTutorialToastsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_effects", HiveMindConfig.isSyncEffectsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_advancements", HiveMindConfig.isSyncAdvancementsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_hotbar", HiveMindConfig.isSyncHotbarEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_helmet", HiveMindConfig.isSyncHelmetEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_chestplate", HiveMindConfig.isSyncChestplateEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_leggings", HiveMindConfig.isSyncLeggingsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_boots", HiveMindConfig.isSyncBootsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_main_hand", HiveMindConfig.isSyncMainHandEnabled());
-        appendSettingStatus(summary, "hivemind.settings.sync_off_hand", HiveMindConfig.isSyncOffHandEnabled());
-        appendSettingStatus(summary, "hivemind.settings.shared_knockback", HiveMindConfig.isSharedKnockbackEnabled());
-        appendSettingStatus(summary, "hivemind.settings.shared_ender_pearl", HiveMindConfig.isSharedEnderPearlEnabled());
-        appendSettingStatus(summary, "hivemind.settings.shared_portals", HiveMindConfig.isSharedPortalsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.underwater_muffle", HiveMindConfig.isUnderwaterMuffleEnabled());
-        appendSettingStatus(summary, "hivemind.settings.shared_mob_sounds", HiveMindConfig.isSharedMobSoundsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.shared_cave_sounds", HiveMindConfig.isSharedCaveSoundsEnabled());
+        if (includeVisitorToasts) {
+            appendSettingStatus(summary, "hivemind.settings.visitor_toasts", visitorTutorialToastsEnabled);
+        }
+        appendSettingStatus(summary, "hivemind.settings.sync_effects", settings.syncEffects());
+        appendSettingStatus(summary, "hivemind.settings.sync_advancements", settings.syncAdvancements());
+        appendSettingStatus(summary, "hivemind.settings.sync_hotbar", settings.syncHotbar());
+        appendSettingStatus(summary, "hivemind.settings.sync_helmet", settings.syncHelmet());
+        appendSettingStatus(summary, "hivemind.settings.sync_chestplate", settings.syncChestplate());
+        appendSettingStatus(summary, "hivemind.settings.sync_leggings", settings.syncLeggings());
+        appendSettingStatus(summary, "hivemind.settings.sync_boots", settings.syncBoots());
+        appendSettingStatus(summary, "hivemind.settings.sync_main_hand", settings.syncMainHand());
+        appendSettingStatus(summary, "hivemind.settings.sync_off_hand", settings.syncOffHand());
+        appendSettingStatus(summary, "hivemind.settings.shared_storage", settings.sharedStorage());
+        appendSettingStatus(summary, "hivemind.settings.shared_knockback", settings.sharedKnockback());
+        appendSettingStatus(summary, "hivemind.settings.shared_ender_pearl", settings.sharedEnderPearl());
+        appendSettingStatus(summary, "hivemind.settings.shared_portals", settings.sharedPortals());
+        appendSettingStatus(summary, "hivemind.settings.underwater_muffle", settings.underwaterMuffle());
+        appendSettingStatus(summary, "hivemind.settings.shared_mob_sounds", settings.sharedMobSounds());
+        appendSettingStatus(summary, "hivemind.settings.shared_cave_sounds", settings.sharedCaveSounds());
         summary.append(" | ")
             .append(HiveMindLang.translatable("hivemind.settings.shared_mob_sound_filter"))
             .append(": ")
-            .append(HiveMindLang.translatable(HiveMindConfig.getSharedMobSoundFilter().translationKey()));
+            .append(HiveMindLang.translatable(settings.sharedMobSoundFilter().translationKey()));
         summary.append(" | ")
             .append(HiveMindLang.translatable(
                 "hivemind.settings.shared_mob_sound_volume",
-                HiveMindConfig.getSharedMobSoundVolumePercent()
+                settings.sharedMobSoundVolume()
             ));
-        appendSettingStatus(summary, "hivemind.settings.friendly_pets", HiveMindConfig.isFriendlyPetsEnabled());
-        appendSettingStatus(summary, "hivemind.settings.exclude_creative", HiveMindConfig.isExcludeCreativeFromDeathEnabled());
-        appendSettingStatus(summary, "hivemind.settings.wipe_creative", HiveMindConfig.isWipeCreativeInventoryOnDeathEnabled());
-        appendSettingStatus(summary, "hivemind.settings.random_death_loot", HiveMindConfig.isRandomDeathLootEnabled());
+        appendSettingStatus(summary, "hivemind.settings.friendly_pets", settings.friendlyPets());
+        appendSettingStatus(summary, "hivemind.settings.exclude_creative", settings.excludeCreativeFromDeath());
+        appendSettingStatus(summary, "hivemind.settings.wipe_creative", settings.wipeCreativeInventoryOnDeath());
+        appendSettingStatus(summary, "hivemind.settings.random_death_loot", settings.randomDeathLoot());
         summary.append(" | ")
             .append(HiveMindLang.translatable("hivemind.settings.lava_damage_mode"))
             .append(": ")
-            .append(HiveMindLang.translatable(HiveMindConfig.getLavaDamageMode().translationKey()));
+            .append(HiveMindLang.translatable(settings.lavaDamageMode().translationKey()));
         summary.append(" | ")
             .append(HiveMindLang.translatable("hivemind.settings.underwater_breath_mode"))
             .append(": ")
-            .append(HiveMindLang.translatable(HiveMindConfig.getUnderwaterBreathMode().translationKey()));
+            .append(HiveMindLang.translatable(settings.underwaterBreathMode().translationKey()));
         summary.append(" | ")
             .append(HiveMindLang.translatable("hivemind.settings.dot_damage_mode"))
             .append(": ")
-            .append(HiveMindLang.translatable(HiveMindConfig.getDotDamageMode().translationKey()));
-        appendSettingStatus(summary, "hivemind.settings.comunism", HiveMindConfig.isComunismEnabled());
+            .append(HiveMindLang.translatable(settings.dotDamageMode().translationKey()));
+        appendSettingStatus(summary, "hivemind.settings.comunism", settings.comunism());
         return summary;
     }
 
@@ -408,11 +561,48 @@ public final class HiveMindCommand {
             .append(HiveMindLang.translatable(enabled ? "hivemind.command.on" : "hivemind.command.off"));
     }
 
-    private static int executeSettingsStatus(CommandContext<CommandSourceStack> context) {
-        Component summary = formatSettingsSummary();
+    private static int executeSettingsStatus(CommandContext<CommandSourceStack> context, @Nullable String rawHiveId) {
+        if (rawHiveId == null) {
+            Component summary = formatSettingsSummary(
+                HiveMindConfig.toHiveSettings(),
+                true,
+                HiveMindConfig.isVisitorTutorialToastsEnabled()
+            );
+            context.getSource().sendSuccess(
+                () -> HiveMindLang.localizeForSource(
+                    HiveMindLang.translatable("hivemind.command.settings_status", summary),
+                    context.getSource()
+                ),
+                false
+            );
+            return 1;
+        }
+        MinecraftServer server = context.getSource().getServer();
+        String targetHiveId = HiveMindManager.resolveCommandTargetHiveId(server, rawHiveId);
+        if (targetHiveId == null) {
+            return reportHiveNotFound(context);
+        }
+        HiveSettings settings = HiveMindManager.getEffectiveSettingsForHive(server, targetHiveId);
+        boolean isWorld = HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId);
+        boolean isCustom = HiveMindManager.isHiveCustomSettings(server, targetHiveId);
+        Component summary = formatSettingsSummary(
+            settings,
+            isWorld,
+            HiveMindConfig.isVisitorTutorialToastsEnabled()
+        );
+        Component sourceLabel = HiveMindLang.translatable(
+            isCustom
+                ? "hivemind.command.hive_settings_source.custom"
+                : "hivemind.command.hive_settings_source.global"
+        );
         context.getSource().sendSuccess(
             () -> HiveMindLang.localizeForSource(
-                HiveMindLang.translatable("hivemind.command.settings_status", summary),
+                HiveMindLang.translatable(
+                    "hivemind.command.hive_settings_status",
+                    HiveManagementService.displayName(targetHiveId),
+                    sourceLabel,
+                    summary
+                ),
                 context.getSource()
             ),
             false
@@ -420,17 +610,33 @@ public final class HiveMindCommand {
         return 1;
     }
 
-    private static int executeSetHungerWeight(CommandContext<CommandSourceStack> context) {
-        float weight = FloatArgumentType.getFloat(context, "weight");
-        boolean persisted = HiveMindConfig.setHungerWeight(weight);
-        float updated = HiveMindConfig.getHungerWeight();
-        HiveMindManager.onConfigChanged(context.getSource().getServer());
-        if (!persisted) {
-            return reportSaveFailure(context);
+    private static int executeInheritGlobalSettings(CommandContext<CommandSourceStack> context) {
+        String targetHiveId = resolveCommandTargetHive(context, true);
+        if (targetHiveId == null) {
+            return 0;
+        }
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+            context.getSource().sendFailure(
+                HiveMindLang.localizeForSource(
+                    HiveMindLang.translatable("hivemind.command.hive_settings_inherit_world_error"),
+                    context.getSource()
+                )
+            );
+            return 0;
+        }
+        if (!HiveMindManager.clearHiveCustomSettingsFromCommand(
+            context.getSource().getServer(),
+            commandInitiator(context),
+            targetHiveId
+        )) {
+            return reportHiveNotFound(context);
         }
         context.getSource().sendSuccess(
             () -> HiveMindLang.localizeForSource(
-                HiveMindLang.translatable("hivemind.command.setting_updated", "hungerWeight", String.format(Locale.ROOT, "%.2f", updated)),
+                HiveMindLang.translatable(
+                    "hivemind.command.hive_settings_inherited",
+                    HiveManagementService.displayName(targetHiveId)
+                ),
                 context.getSource()
             ),
             true
@@ -438,37 +644,109 @@ public final class HiveMindCommand {
         return 1;
     }
 
-    private static int executeSetXpWeight(CommandContext<CommandSourceStack> context) {
-        float weight = FloatArgumentType.getFloat(context, "weight");
-        boolean persisted = HiveMindConfig.setXpWeight(weight);
-        float updated = HiveMindConfig.getXpWeight();
-        HiveMindManager.onConfigChanged(context.getSource().getServer());
-        if (!persisted) {
-            return reportSaveFailure(context);
+    private static int executeSetHungerWeight(CommandContext<CommandSourceStack> context, boolean perHive) {
+        return executeSetFloatSetting(
+            context,
+            perHive,
+            HiveMindConfig.KEY_HUNGER_WEIGHT,
+            "weight",
+            HiveMindConfig::setHungerWeight,
+            HiveMindConfig::getHungerWeight,
+            HiveSettings::hungerWeight
+        );
+    }
+
+    private static int executeSetXpWeight(CommandContext<CommandSourceStack> context, boolean perHive) {
+        return executeSetFloatSetting(
+            context,
+            perHive,
+            HiveMindConfig.KEY_XP_WEIGHT,
+            "weight",
+            HiveMindConfig::setXpWeight,
+            HiveMindConfig::getXpWeight,
+            HiveSettings::xpWeight
+        );
+    }
+
+    private static int executeSetFloatSetting(
+        CommandContext<CommandSourceStack> context,
+        boolean perHive,
+        String key,
+        String argName,
+        Function<Float, Boolean> globalSetter,
+        Supplier<Float> globalGetter,
+        Function<HiveSettings, Float> hiveGetter
+    ) {
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
         }
-        context.getSource().sendSuccess(
-            () -> HiveMindLang.localizeForSource(
-                HiveMindLang.translatable("hivemind.command.setting_updated", "xpWeight", String.format(Locale.ROOT, "%.2f", updated)),
-                context.getSource()
-            ),
-            true
+        float value = FloatArgumentType.getFloat(context, argName);
+        MinecraftServer server = context.getSource().getServer();
+        ServerPlayer initiator = commandInitiator(context);
+        float updated;
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+            boolean persisted = globalSetter.apply(value);
+            updated = globalGetter.get();
+            HiveMindManager.onConfigChanged(server, initiator);
+            if (!persisted) {
+                return reportSaveFailure(context);
+            }
+        } else {
+            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                server,
+                initiator,
+                targetHiveId,
+                settings -> settings.withFloatSetting(key, value)
+            );
+            if (result == null) {
+                return reportHiveNotFound(context);
+            }
+            updated = hiveGetter.apply(result);
+        }
+        sendSettingUpdated(
+            context,
+            perHive ? targetHiveId : null,
+            key,
+            Component.literal(String.format(Locale.ROOT, "%.2f", updated)),
+            false
         );
         return 1;
     }
 
-    private static int executeSetAffinity(CommandContext<CommandSourceStack> context) {
+    private static int executeSetAffinity(CommandContext<CommandSourceStack> context, boolean perHive) {
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
+        }
         int percent = IntegerArgumentType.getInteger(context, "percent");
-        boolean persisted = HiveMindConfig.setAffinityPercent(percent);
-        int updated = HiveMindConfig.getAffinityPercent();
-        HiveMindManager.onConfigChanged(context.getSource().getServer());
-        if (!persisted) {
-            return reportSaveFailure(context);
+        MinecraftServer server = context.getSource().getServer();
+        ServerPlayer initiator = commandInitiator(context);
+        int updated;
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+            boolean persisted = HiveMindConfig.setAffinityPercent(percent);
+            updated = HiveMindConfig.getAffinityPercent();
+            HiveMindManager.onConfigChanged(server, initiator);
+            if (!persisted) {
+                return reportSaveFailure(context);
+            }
+        } else {
+            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                server,
+                initiator,
+                targetHiveId,
+                settings -> settings.withAffinity(percent)
+            );
+            if (result == null) {
+                return reportHiveNotFound(context);
+            }
+            updated = result.affinity();
         }
-        context.getSource().sendSuccess(
-            () -> HiveMindLang.localizeForSource(
-                HiveMindLang.translatable("hivemind.command.setting_updated.percent", "affinity", updated),
-                context.getSource()
-            ),
+        sendSettingUpdated(
+            context,
+            perHive ? targetHiveId : null,
+            HiveMindConfig.KEY_AFFINITY,
+            Component.literal(Integer.toString(updated)),
             true
         );
         return 1;
@@ -476,9 +754,13 @@ public final class HiveMindCommand {
 
     private static int executeReloadSettings(CommandContext<CommandSourceStack> context) {
         MinecraftServer server = context.getSource().getServer();
-        ServerPlayer initiator = context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
+        ServerPlayer initiator = commandInitiator(context);
         HiveMindConfig.ReloadResult result = HiveMindManager.reloadConfig(server, initiator);
-        Component summary = formatSettingsSummary();
+        Component summary = formatSettingsSummary(
+            HiveMindConfig.toHiveSettings(),
+            true,
+            HiveMindConfig.isVisitorTutorialToastsEnabled()
+        );
         if (result.status() == HiveMindConfig.ReloadStatus.FAILED_APPLIED_NOT_PERSISTED) {
             String reason = result.errorMessage() != null ? result.errorMessage() : "I/O error";
             context.getSource().sendFailure(
@@ -509,6 +791,16 @@ public final class HiveMindCommand {
         return 1;
     }
 
+    private static int reportHiveNotFound(CommandContext<CommandSourceStack> context) {
+        context.getSource().sendFailure(
+            HiveMindLang.localizeForSource(
+                HiveMindLang.translatable("hivemind.gui.error.hive_not_found"),
+                context.getSource()
+            )
+        );
+        return 0;
+    }
+
     private static int reportSaveFailure(CommandContext<CommandSourceStack> context) {
         String reason = HiveMindConfig.getLastSaveErrorMessage();
         if (reason == null || reason.isBlank()) {
@@ -527,7 +819,7 @@ public final class HiveMindCommand {
         ServerPlayer player = context.getSource().getPlayerOrException();
         MinecraftServer server = context.getSource().getServer();
         String hiveId = HiveMindManager.getHiveId(player);
-        net.iakee.hivemind.config.HiveSettings settings = HiveMindManager.effectiveSettingsForPlayer(player);
+        HiveSettings settings = HiveMindManager.effectiveSettingsForPlayer(player);
         List<ServerPlayer> onlineMembers = HiveMindManager.getOnlineMembers(server, hiveId);
         int hungerScale = HiveMindManager.getHungerScaleDenominator(server, hiveId);
         String memberNames = onlineMembers.stream()

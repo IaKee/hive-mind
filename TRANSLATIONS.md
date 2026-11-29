@@ -14,9 +14,9 @@ Every other JSON under `src/main/resources/assets/hivemind/lang/` is an **unrevi
 As of 28 November 2026 (post Hive Mind rename and visitor onboarding/UI additions), the language directory matches the Minecraft 26.3 / asset-index 34 locale set used by this project:
 
 - 145 locale files in total;
-- 230 reference keys in `en_us`;
-- 2 reviewed release languages (`en_us` and `pt_br`) with 230/230 keys, updated to `Hive Mind` and `hive` / `hive group` terminology (note: `hivemind.settings.section.bond` remains unused in `en_us`/`pt_br` after the `HiveMindSettingsScreen` section reorganization and is tracked for cleanup);
-- 143 experimental drafts with 206/230 keys: their `206` pre-existing keys were migrated to `hivemind.*` / `death.hivemind.*` / `effect.hivemind.*`, while the 24 keys added later for join summaries, onboarding toasts, and `hivemind.settings.section.general` are still missing (so `node scripts/validate-translations.mjs` passes with warnings, whereas `--strict-all` reports 143 errors).
+- 335 reference keys in `en_us`;
+- 2 reviewed release languages (`en_us` and `pt_br`) with 335/335 keys, updated to `Hive Mind` and `hive` / `hive group` terminology (the former orphan key `hivemind.settings.section.bond` has been removed from both);
+- 143 experimental drafts with 206 keys (205 matching `en_us`, 130 missing keys added later for join summaries, onboarding toasts, menu sections, Hive management/confirmation screens, and admin hive commands, plus 1 leftover `hivemind.settings.section.bond` key in the drafts — so `node scripts/validate-translations.mjs` passes with warnings, whereas `--strict-all` reports 143 errors).
 
 The 143 experimental drafts were generated earlier via automated translation as temporary placeholders. During the Hive Mind rename, their keys and explicit `OIMR` / `One Inventory, Many Regrets` tags were migrated, **but their translated prose still contains pre-rename `group` / `party` / `team` terminology (and any localized mod-title phrasing)** relative to the updated `en_us.json` reference. They remain unreviewed drafts and require regeneration/human review before release support.
 
