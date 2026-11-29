@@ -66,6 +66,7 @@ public final class HiveMind {
     private final NonNullList<ItemStack> items;
     private final NonNullList<ItemStack> enderChestItems;
     private final EnumMap<EquipmentSlot, ItemStack> equipmentMap;
+    private int selectedHotbarSlot = 0;
     private final FoodData foodData;
     private float health;
     private float absorption;
@@ -476,6 +477,12 @@ public final class HiveMind {
             }
         }
 
+        this.selectedHotbarSlot = Mth.clamp(
+            player.getInventory().getSelectedSlot(),
+            0,
+            PersonalInventoryState.HOTBAR_SIZE - 1
+        );
+
         NonNullList<ItemStack> playerEnderChest = ((HiveInventoryAccess) player.getEnderChestInventory()).hivemind$getItems();
         for (int i = 0; i < ENDER_CHEST_SIZE; i++) {
             this.enderChestItems.set(i, playerEnderChest.get(i).copy());
@@ -683,6 +690,14 @@ public final class HiveMind {
 
     public EnumMap<EquipmentSlot, ItemStack> getEquipmentMap() {
         return this.equipmentMap;
+    }
+
+    public int getSelectedHotbarSlot() {
+        return this.selectedHotbarSlot;
+    }
+
+    public void setSelectedHotbarSlot(int slot) {
+        this.selectedHotbarSlot = Mth.clamp(slot, 0, PersonalInventoryState.HOTBAR_SIZE - 1);
     }
 
     public FoodData getFoodData() {

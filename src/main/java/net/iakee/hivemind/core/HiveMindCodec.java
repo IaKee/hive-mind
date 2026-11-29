@@ -38,15 +38,17 @@ public final class HiveMindCodec {
     private record InventoryState(
         List<ItemStackWithSlot> items,
         List<ItemStackWithSlot> enderChest,
-        Map<EquipmentSlot, ItemStack> equipment
+        Map<EquipmentSlot, ItemStack> equipment,
+        int selectedHotbarSlot
     ) {
-        static final InventoryState EMPTY = new InventoryState(List.of(), List.of(), Map.of());
+        static final InventoryState EMPTY = new InventoryState(List.of(), List.of(), Map.of(), 0);
         static final Codec<InventoryState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             ItemStackWithSlot.CODEC.listOf().optionalFieldOf("items", List.of()).forGetter(InventoryState::items),
             ItemStackWithSlot.CODEC.listOf().optionalFieldOf("ender_chest", List.of()).forGetter(InventoryState::enderChest),
             Codec.unboundedMap(EquipmentSlot.CODEC, ItemStack.CODEC)
                 .optionalFieldOf("equipment", Map.of())
-                .forGetter(InventoryState::equipment)
+                .forGetter(InventoryState::equipment),
+            Codec.INT.optionalFieldOf("selected_hotbar_slot", 0).forGetter(InventoryState::selectedHotbarSlot)
         ).apply(instance, InventoryState::new));
     }
 
@@ -245,6 +247,7 @@ public final class HiveMindCodec {
                 hive.getEquipmentMap().put(slot, stack.copy());
             }
         });
+        hive.setSelectedHotbarSlot(invState.selectedHotbarSlot());
 
         hive.setHealth(vitals.health());
         hive.setAbsorption(vitals.absorption());
@@ -327,7 +330,12 @@ public final class HiveMindCodec {
                 equip.put(slot, stack.copy());
             }
         });
-        return new InventoryState(encodeSlotList(hive.getItems()), encodeSlotList(hive.getEnderChestItems()), equip);
+        return new InventoryState(
+            encodeSlotList(hive.getItems()),
+            encodeSlotList(hive.getEnderChestItems()),
+            equip,
+            hive.getSelectedHotbarSlot()
+        );
     }
 
     private static List<ItemStackWithSlot> encodeSlotList(NonNullList<ItemStack> slotList) {

@@ -348,6 +348,9 @@ public final class TeamLifecycleService {
             this.ctx.setSyncingRecipes(false);
         }
 
+        if (settings.isMainHandSynced()) {
+            this.ctx.inventoryAndAmmo().applySelectedSlotToMember(player, hive.getSelectedHotbarSlot(), false);
+        }
         ((HiveLivingEntityAccess) player).hivemind$detectEquipmentUpdates();
         this.ctx.inventoryAndAmmo().flushPendingSyncDrops(hive, data, player);
 
@@ -400,6 +403,9 @@ public final class TeamLifecycleService {
             return;
         }
 
+        if (hive.effectiveSettings().isMainHandSynced()) {
+            this.ctx.inventoryAndAmmo().applySelectedSlotToMember(player, hive.getSelectedHotbarSlot(), true);
+        }
         ((HiveLivingEntityAccess) player).hivemind$detectEquipmentUpdates();
         player.containerMenu.broadcastChanges();
         syncVitalsToPlayer(player, hiveId, hive, false, snapshotFromOtherMember);

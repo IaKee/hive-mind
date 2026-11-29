@@ -14,7 +14,7 @@ Este repositório ainda não representa uma versão publicada ou suportada em um
 - inventário, equipamentos, Ender Chest, fome, experiência, receitas, avanços, semente de encantamento e ponto de renascimento compartilhados por Hive;
 - saúde, absorção, efeitos, dano ambiental e morte coletiva em afinidade total;
 - escalonamento configurável de afinidade, fome e experiência;
-- opções para sincronizar ou separar hotbar, mãos e cada slot de armadura;
+- opções para sincronizar ou separar hotbar, mão principal (apenas o item selecionado, exigindo `syncHotbar` ativo e sem propagar estados *in-use* como puxar arco), mão secundária (`syncOffHand`, desabilitada por padrão) e cada slot de armadura;
 - compartilhamento configurável de knockback, pérolas do End, portais, abafamento subaquático e sons de criaturas;
 - animais domesticados amigáveis entre integrantes do mesmo grupo;
 - mensagens de morte próprias e fallback localizado enviado pelo servidor;
@@ -119,16 +119,16 @@ O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/ser
 | `dotDamageMode` | `1x` | controla danos contínuos (fogo, poison, wither, congelamento, cacto, bagas, bafo do dragão) entre múltiplos membros (`1x` cap ou `nx` multiplicativo) |
 | `comunism` | `false` | usa uma mensagem humorística coletiva ao morrer de fome |
 | `syncEffects` | `true` | sincroniza efeitos de status com duração entre os membros do grupo |
-| `syncHotbar` | `true` | sincroniza a hotbar |
-| `syncMainHand` | `true` | sincroniza a mão principal quando a hotbar não força essa sincronização |
-| `syncOffHand` | `true` | sincroniza a mão secundária |
+| `syncHotbar` | `true` | sincroniza os 9 slots da hotbar, independente de onde o cursor de cada membro aponta |
+| `syncMainHand` | `false` | requer `syncHotbar`; sincroniza também o slot/item selecionado na mão principal (apenas o item, sem propagar estados *in-use* como puxar arco) |
+| `syncOffHand` | `false` | sincroniza a mão secundária |
 | `syncHelmet` | `true` | sincroniza capacete |
 | `syncChestplate` | `true` | sincroniza peitoral |
 | `syncLeggings` | `true` | sincroniza calças |
 | `syncBoots` | `true` | sincroniza botas |
 | `sharedStorage` | `false` | abre baús, barris, Ender Chest, Shulker Box, funis e ejetores remotamente para todo o hive com sync anti-duplicação |
 
-> **Observação sobre desligamento de slots em runtime:** ao desativar a sincronização de qualquer slot da hotbar ou de equipamento em tempo real, o servidor cancela usos ativos da mão afetada, remove o item atualmente compartilhado e o dropa no mundo (junto ao operador ou membro prioritário do grupo, ou na fila do próximo login se o grupo estiver offline) antes de liberar os slots individuais — evitando duplicação entre integrantes.
+> **Observação sobre desligamento de slots em runtime:** ao desativar a sincronização da hotbar (`syncHotbar`), da mão secundária (`syncOffHand`) ou de qualquer slot de armadura em tempo real, o servidor cancela usos ativos da mão afetada, remove o item atualmente compartilhado e o dropa no mundo (junto ao operador ou membro prioritário do grupo, ou na fila do próximo login se o grupo estiver offline) antes de liberar os slots individuais — evitando duplicação entre integrantes. Já `syncMainHand` requer `syncHotbar` ativo e sincroniza apenas a seleção da mão principal (o item em si, sem estados *in-use* como puxar flecha no arco); desativar apenas `syncMainHand` não dropa itens, apenas devolve a seleção independente do cursor da hotbar.
 
 ### Efeitos replicados em afinidade parcial (`0% < affinity < 100%`)
 
@@ -203,7 +203,7 @@ Alterações feitas na tela de opções a partir do menu principal aplicam-se ap
 
 ### Itens mudaram ou foram dropados após desligar `sync*` ou trocar de equipe
 
-Ao desativar `syncHotbar`, `syncMainHand`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece no hive de origem e o jogador passa a usar o estado do hive de destino (e qualquer munição reservada em *draw* é devolvida ao hive anterior).
+Ao desativar `syncHotbar`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Desativar apenas `syncMainHand` (enquanto `syncHotbar` continua ativo) não dropa itens, pois os 9 slots da hotbar permanecem compartilhados — cada membro apenas volta a apontar o cursor da hotbar de forma independente. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece no hive de origem e o jogador passa a usar o estado do hive de destino (e qualquer munição reservada em *draw* é devolvida ao hive anterior).
 
 ### Texto em inglês em outro idioma
 
@@ -237,7 +237,7 @@ Antes de enviar uma alteração:
 4. inclua GameTests para comportamento de servidor e Client GameTests para fluxos visuais automatizáveis;
 5. atualize documentação e traduções afetadas e rode `node scripts/validate-translations.mjs`.
 
-Código-fonte: <https://github.com/iakee/oneinventorymanyregrets>
+Código-fonte: <https://github.com/IaKee/hive-mind>
 
 ## Créditos
 
@@ -254,7 +254,7 @@ Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapp
 ## Checklist de publicação
 
 - [x] Build reproduzido localmente com Java 25.
-- [x] 82 GameTests de servidor, 55 testes JUnit (20 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
+- [x] 83 GameTests de servidor, 55 testes JUnit (20 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
 - [x] README de pré-publicação criado e atualizado.
 - [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
 - [x] URL do código-fonte verificada.

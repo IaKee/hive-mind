@@ -10,9 +10,11 @@ import net.iakee.hivemind.core.PersonalInventoryState;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Prediction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -140,6 +142,21 @@ public final class InventoryAndAmmoService {
         }
 
         hive.setLastAppliedSlotSync(nextState);
+        if (!prevState.isMainHandSynced() && nextState.isMainHandSynced()) {
+            ServerPlayer slotSource = resolveSlotSyncDropTarget(hiveId, initiator);
+            if (slotSource != null) {
+                int adopted = Mth.clamp(
+                    slotSource.getInventory().getSelectedSlot(),
+                    0,
+                    PersonalInventoryState.HOTBAR_SIZE - 1
+                );
+                if (hive.getSelectedHotbarSlot() != adopted) {
+                    hive.setSelectedHotbarSlot(adopted);
+                    this.ctx.data().setDirty();
+                }
+                syncSelectedSlotToMembers(hive, adopted, null);
+            }
+        }
     }
 
     private @Nullable ServerPlayer resolveSlotSyncDropTarget(String hiveId, @Nullable ServerPlayer initiator) {
@@ -193,6 +210,53 @@ public final class InventoryAndAmmoService {
             member.containerMenu.broadcastChanges();
             ((HiveLivingEntityAccess) member).hivemind$detectEquipmentUpdates();
         }
+    }
+
+    public void onPlayerSelectedSlotChanged(ServerPlayer source, int newSlot) {
+        if (this.ctx.isSyncingSelectedSlot() || !this.ctx.isAttached(source)) {
+            return;
+        }
+        HiveMind hive = this.ctx.getHiveForPlayer(source);
+        if (hive == null || !hive.effectiveSettings().isMainHandSynced()) {
+            return;
+        }
+        int clamped = Mth.clamp(newSlot, 0, PersonalInventoryState.HOTBAR_SIZE - 1);
+        if (hive.getSelectedHotbarSlot() != clamped) {
+            hive.setSelectedHotbarSlot(clamped);
+            this.ctx.data().setDirty();
+        }
+        syncSelectedSlotToMembers(hive, clamped, source);
+    }
+
+    public void syncSelectedSlotToMembers(HiveMind hive, int targetSlot, @Nullable ServerPlayer skipPlayer) {
+        int clamped = Mth.clamp(targetSlot, 0, PersonalInventoryState.HOTBAR_SIZE - 1);
+        for (ServerPlayer member : this.ctx.getOnlineMembers(hive.getId())) {
+            if (member == skipPlayer) {
+                ((HiveLivingEntityAccess) member).hivemind$detectEquipmentUpdates();
+                continue;
+            }
+            applySelectedSlotToMember(member, clamped, false);
+        }
+    }
+
+    public void applySelectedSlotToMember(ServerPlayer player, int targetSlot, boolean sendPacketIfUnchanged) {
+        int clamped = Mth.clamp(targetSlot, 0, PersonalInventoryState.HOTBAR_SIZE - 1);
+        boolean changed = player.getInventory().getSelectedSlot() != clamped;
+        if (changed && player.isUsingItem() && player.getUsedItemHand() == InteractionHand.MAIN_HAND) {
+            player.stopUsingItem();
+        }
+        if (changed) {
+            this.ctx.setSyncingSelectedSlot(true);
+            try {
+                player.getInventory().setSelectedSlot(clamped);
+            } finally {
+                this.ctx.setSyncingSelectedSlot(false);
+            }
+        }
+        if ((changed || sendPacketIfUnchanged) && player.connection != null) {
+            player.connection.send(new ClientboundSetHeldSlotPacket(clamped));
+        }
+        ((HiveLivingEntityAccess) player).hivemind$detectEquipmentUpdates();
     }
 
     public void onPlayerStartUsingItem(ServerPlayer player, InteractionHand hand, ItemStack usedItem) {

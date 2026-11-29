@@ -29,8 +29,10 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
@@ -299,13 +301,14 @@ public class InventoryIntegrityGameTests {
                 && bob.getInventory().getItem(9).getCount() == 5,
                 "Main inventory slot 9 must stay shared even when hotbar sync is OFF");
 
-            // 2. Hotbar OFF, MainHand ON -> slot 0 shared, slot 1 personal
+            // 2. Hotbar OFF, MainHand ON -> slot 0 still personal because MainHand requires Hotbar sync
             HiveMindConfig.setSyncMainHand(true);
             alice.getInventory().setItem(0, new ItemStack(Items.NETHERITE_SWORD));
             alice.getInventory().setItem(1, new ItemStack(Items.TORCH, 10));
             bob.getInventory().setItem(1, new ItemStack(Items.COOKED_BEEF, 3));
-            helper.assertTrue(bob.getInventory().getItem(0).is(Items.NETHERITE_SWORD),
-                "Hotbar slot 0 must sync when syncMainHand is ON");
+            helper.assertTrue(alice.getInventory().getItem(0).is(Items.NETHERITE_SWORD)
+                    && bob.getInventory().getItem(0).is(Items.IRON_PICKAXE),
+                "Hotbar slot 0 must remain personal when syncHotbar is OFF even if syncMainHand is ON");
             helper.assertTrue(alice.getInventory().getItem(1).is(Items.TORCH)
                 && bob.getInventory().getItem(1).is(Items.COOKED_BEEF),
                 "Hotbar slot 1 must stay personal when syncHotbar is OFF");
@@ -374,6 +377,9 @@ public class InventoryIntegrityGameTests {
         ServerPlayer charlie = null;
         try {
             HiveMindManager.resetConfigToDefaults(server, alice);
+            helper.assertFalse(HiveMindConfig.isSyncMainHandEnabled(), "syncMainHand must default to OFF");
+            helper.assertFalse(HiveMindConfig.isSyncOffHandEnabled(), "syncOffHand must default to OFF");
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_OFF_HAND, true);
             alice.teleportTo(alicePos.getX() + 0.5, alicePos.getY(), alicePos.getZ() + 0.5);
             bob.teleportTo(bobPos.getX() + 0.5, bobPos.getY(), bobPos.getZ() + 0.5);
 
@@ -386,15 +392,17 @@ public class InventoryIntegrityGameTests {
             alice.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
             alice.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
 
-            // 1. Bob disables syncHotbar (while syncMainHand=true) -> slot 1 drops at Bob, slot 0 stays synced
+            // 1. Bob disables syncHotbar -> both slot 0 and slot 1 drop at Bob without duplication
             HiveMindManager.applyBooleanSetting(server, bob, HiveMindConfig.KEY_SYNC_HOTBAR, false);
             List<ItemEntity> bobDrops1 = level.getEntitiesOfClass(ItemEntity.class, new AABB(bobPos).inflate(4.0D));
             int bobDiamonds = bobDrops1.stream().filter(e -> e.getItem().is(Items.DIAMOND)).mapToInt(e -> e.getItem().getCount()).sum();
-            helper.assertTrue(bobDiamonds == 4,
-                "Disabling syncHotbar by Bob must drop slot 1's 4 diamonds at Bob (got " + bobDiamonds + ")");
-            helper.assertTrue(alice.getInventory().getItem(0).is(Items.NETHERITE_SWORD)
-                    && bob.getInventory().getItem(0).is(Items.NETHERITE_SWORD),
-                "Hotbar slot 0 must stay synced while syncMainHand=true");
+            long bobSwords = bobDrops1.stream().filter(e -> e.getItem().is(Items.NETHERITE_SWORD)).count();
+            helper.assertTrue(bobDiamonds == 4 && bobSwords == 1,
+                "Disabling syncHotbar by Bob must drop slot 0 sword & slot 1 diamonds at Bob (diamonds="
+                    + bobDiamonds + ", swords=" + bobSwords + ")");
+            helper.assertTrue(alice.getInventory().getItem(0).isEmpty()
+                    && bob.getInventory().getItem(0).isEmpty(),
+                "Hotbar slot 0 must become personal/empty when syncHotbar is disabled");
             bobDrops1.forEach(Entity::discard);
 
             // Personal slot 1 remains isolated when syncHotbar toggles ON and back OFF
@@ -408,22 +416,24 @@ public class InventoryIntegrityGameTests {
                     && bob.getInventory().getItem(1).isEmpty(),
                 "Disabling syncHotbar again must restore Alice's personal emerald without duplication");
 
-            // 2. Disabling syncMainHand while Alice draws a bow stops use & drops sword canonically
+            // 2. Disabling syncHotbar while Alice draws a bow stops use & drops bow canonically
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, true);
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_MAIN_HAND, true);
             alice.getInventory().setItem(9, new ItemStack(Items.ARROW, 1));
             alice.getInventory().setItem(0, new ItemStack(Items.BOW));
             alice.getInventory().setSelectedSlot(0);
             alice.gameMode.useItem(alice, level, alice.getMainHandItem(), InteractionHand.MAIN_HAND);
-            helper.assertTrue(alice.isUsingItem(), "Alice must be actively drawing the bow before syncMainHand is disabled");
+            helper.assertTrue(alice.isUsingItem(), "Alice must be actively drawing the bow before syncHotbar is disabled");
 
-            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_MAIN_HAND, false);
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, false);
             helper.assertFalse(alice.isUsingItem(),
-                "Disabling syncMainHand must cancel active item use on main hand before dropping slot 0");
+                "Disabling syncHotbar must cancel active item use on main hand before dropping slot 0");
             List<ItemEntity> aliceDrops = level.getEntitiesOfClass(ItemEntity.class, new AABB(alicePos).inflate(4.0D));
             long droppedBows = aliceDrops.stream().filter(e -> e.getItem().is(Items.BOW)).count();
             helper.assertTrue(droppedBows == 1 && alice.getInventory().getItem(0).isEmpty() && bob.getInventory().getItem(0).isEmpty(),
-                "Disabling syncMainHand must drop the shared bow once and clear slot 0");
+                "Disabling syncHotbar must drop the shared bow once and clear slot 0");
             helper.assertTrue(alice.getInventory().getItem(9).is(Items.ARROW) && alice.getInventory().getItem(9).getCount() == 1,
-                "Stopping bow draw on syncMainHand disable must refund the reserved arrow to shared inventory");
+                "Stopping bow draw on syncHotbar disable must refund the reserved arrow to shared inventory");
             aliceDrops.forEach(Entity::discard);
 
             // 3. Console/RCON (initiator == null) drops equipment slots to deterministic priority member
@@ -446,6 +456,7 @@ public class InventoryIntegrityGameTests {
 
             // Re-enabling all slot syncs must NOT resurrect any dropped item
             HiveMindManager.resetConfigToDefaults(server, alice);
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_OFF_HAND, true);
             helper.assertTrue(alice.getInventory().getItem(0).isEmpty()
                     && alice.getOffhandItem().isEmpty()
                     && alice.getItemBySlot(EquipmentSlot.HEAD).isEmpty()
@@ -513,9 +524,11 @@ public class InventoryIntegrityGameTests {
         TestPlayerHandle bobHandle = spawnTestPlayerWithChannel(server, level, "AmmoBob");
         ServerPlayer alice = aliceHandle.player();
         ServerPlayer bob = bobHandle.player();
+        boolean prevOffHand = HiveMindConfig.isSyncOffHandEnabled();
         BlockPos pos = helper.absolutePos(new BlockPos(4, 2, 4));
         try {
             HiveMindManager.resetConfigToDefaults(server, alice);
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_OFF_HAND, true);
             level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
             alice.teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
             bob.teleportTo(pos.getX() + 6.5, pos.getY(), pos.getZ() + 0.5);
@@ -625,6 +638,8 @@ public class InventoryIntegrityGameTests {
 
             helper.succeed();
         } finally {
+            HiveMindConfig.setSyncOffHand(prevOffHand);
+            HiveMindManager.onConfigChanged(server);
             level.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
             cleanupPlayers(server, alice, bob);
         }
@@ -888,6 +903,120 @@ public class InventoryIntegrityGameTests {
             level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
             level.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
             cleanupPlayers(server, alice, bob);
+        }
+    }
+
+    @GameTest
+    public void testMainHandItemSyncRequiresHotbarAndExcludesInUseState(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = helper.getLevel();
+        boolean prevHotbar = HiveMindConfig.isSyncHotbarEnabled();
+        boolean prevMain = HiveMindConfig.isSyncMainHandEnabled();
+        boolean prevOff = HiveMindConfig.isSyncOffHandEnabled();
+
+        TestPlayerHandle aliceHandle = spawnTestPlayerWithChannel(server, level, "MainHandAlice");
+        TestPlayerHandle bobHandle = spawnTestPlayerWithChannel(server, level, "MainHandBob");
+        ServerPlayer alice = aliceHandle.player();
+        ServerPlayer bob = bobHandle.player();
+        ServerPlayer charlie = null;
+        try {
+            HiveMindManager.resetConfigToDefaults(server, alice);
+            helper.assertTrue(HiveMindConfig.isSyncHotbarEnabled()
+                    && !HiveMindConfig.isSyncMainHandEnabled()
+                    && !HiveMindConfig.isMainHandSynced()
+                    && !HiveMindConfig.isSyncOffHandEnabled(),
+                "Defaults must keep syncHotbar ON, syncMainHand OFF, and syncOffHand OFF");
+
+            alice.getInventory().setItem(0, new ItemStack(Items.DIAMOND_SWORD));
+            alice.getInventory().setItem(2, new ItemStack(Items.BOW));
+            alice.getInventory().setItem(4, new ItemStack(Items.IRON_PICKAXE));
+            alice.getInventory().setItem(9, new ItemStack(Items.ARROW, 4));
+            alice.getInventory().setSelectedSlot(0);
+            bob.getInventory().setSelectedSlot(2);
+            helper.assertTrue(alice.getMainHandItem().is(Items.DIAMOND_SWORD) && bob.getMainHandItem().is(Items.BOW),
+                "With syncHotbar ON and syncMainHand OFF, each member keeps an independent selected main-hand slot");
+
+            // Enabling syncMainHand adopts initiator (Alice)'s selected slot and syncs Bob
+            bobHandle.channel().outboundMessages().clear();
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_MAIN_HAND, true);
+            helper.assertTrue(HiveMindConfig.isMainHandSynced(), "syncMainHand must become effective while syncHotbar is ON");
+            helper.assertTrue(bob.getInventory().getSelectedSlot() == 0 && bob.getMainHandItem().is(Items.DIAMOND_SWORD),
+                "Enabling syncMainHand must sync Bob to initiator Alice's selected slot 0");
+            boolean bobGotAdoptPacket = false;
+            Object msg;
+            while ((msg = bobHandle.channel().outboundMessages().poll()) != null) {
+                if (msg instanceof ClientboundSetHeldSlotPacket held && held.slot() == 0) {
+                    bobGotAdoptPacket = true;
+                }
+            }
+            helper.assertTrue(bobGotAdoptPacket, "Bob must receive ClientboundSetHeldSlotPacket(0) when syncMainHand turns ON");
+
+            // Alice switches to slot 2 (Bow) via carried-item packet -> Bob switches to slot 2 too
+            bobHandle.channel().outboundMessages().clear();
+            alice.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(2));
+            helper.assertTrue(bob.getInventory().getSelectedSlot() == 2 && bob.getMainHandItem().is(Items.BOW),
+                "Switching Alice's carried slot to 2 must sync Bob's main hand to the Bow in slot 2");
+            boolean bobGotSlot2Packet = false;
+            while ((msg = bobHandle.channel().outboundMessages().poll()) != null) {
+                if (msg instanceof ClientboundSetHeldSlotPacket held && held.slot() == 2) {
+                    bobGotSlot2Packet = true;
+                }
+            }
+            helper.assertTrue(bobGotSlot2Packet, "Bob must receive ClientboundSetHeldSlotPacket(2) when Alice selects slot 2");
+
+            // Item-only guarantee: Alice draws the bow; Bob holds the bow idle (not in-use)
+            InteractionResult drawResult = alice.gameMode.useItem(alice, level, alice.getMainHandItem(), InteractionHand.MAIN_HAND);
+            helper.assertTrue(drawResult.consumesAction() && alice.isUsingItem(),
+                "Alice must be actively drawing the bow");
+            helper.assertTrue(bob.getMainHandItem().is(Items.BOW)
+                    && !bob.isUsingItem()
+                    && bob.getUseItemRemainingTicks() == 0,
+                "Main-hand sync must sync only the item: Bob holds the Bow idle with no active in-use state");
+
+            // Bob switches to slot 4 -> Alice's active bow draw stops cleanly and refunds arrow, both move to slot 4
+            bob.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(4));
+            helper.assertFalse(alice.isUsingItem(),
+                "When teammate switches shared main-hand slot away from bow, Alice's main-hand draw must stop cleanly");
+            helper.assertTrue(alice.getInventory().getSelectedSlot() == 4
+                    && bob.getInventory().getSelectedSlot() == 4
+                    && alice.getMainHandItem().is(Items.IRON_PICKAXE)
+                    && alice.getInventory().getItem(9).getCount() == 4,
+                "Both members must move to slot 4 (Iron Pickaxe) and refund the reserved arrow");
+
+            // Joining player adopts the hive's persisted selectedHotbarSlot
+            charlie = spawnTestPlayer(server, level, "MainHandCharlie");
+            helper.assertTrue(charlie.getInventory().getSelectedSlot() == 4
+                    && charlie.getMainHandItem().is(Items.IRON_PICKAXE),
+                "Joining member must adopt the hive's synchronized main-hand slot 4");
+
+            // Codec round-trip preserves selectedHotbarSlot
+            HiveMind worldHive = HiveMindData.get(server).getIfPresent(HiveMindData.DEFAULT_HIVE_ID);
+            helper.assertTrue(worldHive != null && worldHive.getSelectedHotbarSlot() == 4,
+                "HiveMind must track selectedHotbarSlot=4");
+            RegistryOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, server.registryAccess());
+            Tag encoded = HiveMind.CODEC.encodeStart(ops, worldHive).getOrThrow();
+            HiveMind decoded = HiveMind.CODEC.parse(ops, encoded).getOrThrow();
+            helper.assertTrue(decoded.getSelectedHotbarSlot() == 4,
+                "HiveMindCodec round-trip must preserve selected_hotbar_slot=4");
+
+            // Disabling syncHotbar disables effective main-hand sync while keeping stored syncMainHand preference
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, false);
+            helper.assertFalse(HiveMindConfig.isMainHandSynced(),
+                "Effective main-hand sync must turn OFF when syncHotbar is disabled");
+            alice.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(1));
+            bob.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(7));
+            helper.assertTrue(alice.getInventory().getSelectedSlot() == 1 && bob.getInventory().getSelectedSlot() == 7,
+                "Members must select hotbar slots independently again after syncHotbar is disabled");
+
+            helper.succeed();
+        } finally {
+            alice.stopUsingItem();
+            bob.stopUsingItem();
+            HiveMindConfig.setSyncHotbar(prevHotbar);
+            HiveMindConfig.setSyncMainHand(prevMain);
+            HiveMindConfig.setSyncOffHand(prevOff);
+            HiveMindManager.onConfigChanged(server);
+            cleanupPlayers(server, alice, bob, charlie);
         }
     }
 }

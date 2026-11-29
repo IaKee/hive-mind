@@ -322,7 +322,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         this.booleanButtons.put(HiveMindConfig.KEY_SYNC_HOTBAR, hotbarButton);
         this.list.addBig(hotbarButton);
 
-        this.mainHandButton = CycleButton.onOffBuilder(hotbarSynced || s.syncMainHand())
+        this.mainHandButton = CycleButton.onOffBuilder(hotbarSynced && s.syncMainHand())
             .create(
                 0,
                 0,
@@ -623,13 +623,13 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             return;
         }
         if (hotbarSynced) {
-            this.mainHandButton.setValue(true);
-            this.mainHandButton.active = false;
-            this.mainHandButton.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.sync_main_hand.coupled_tooltip")));
-        } else {
             this.mainHandButton.setValue(this.workingSettings.syncMainHand());
             this.mainHandButton.active = true;
             this.mainHandButton.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.sync_main_hand.tooltip")));
+        } else {
+            this.mainHandButton.setValue(false);
+            this.mainHandButton.active = false;
+            this.mainHandButton.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.sync_main_hand.coupled_tooltip")));
         }
     }
 

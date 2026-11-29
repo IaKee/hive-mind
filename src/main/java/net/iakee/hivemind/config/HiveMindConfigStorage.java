@@ -24,7 +24,7 @@ import java.util.Properties;
 public final class HiveMindConfigStorage {
     private static final String FILE_COMMENTS =
         "Hive Mind settings\n"
-            + "Disabling sync for any inventory/equipment slot (syncHotbar, syncMainHand, syncOffHand, syncHelmet, syncChestplate, syncLeggings, syncBoots) drops currently shared items in-world before switching those slots to per-player storage.\n"
+            + "Disabling sync for any inventory/equipment slot (syncHotbar, syncOffHand, syncHelmet, syncChestplate, syncLeggings, syncBoots) drops currently shared items in-world before switching those slots to per-player storage. syncMainHand requires syncHotbar and syncs only the selected main-hand item across members.\n"
             + "affinity must be between 0 and 100 (values outside 0..100 are unsupported and reset to 100).";
 
     private HiveMindConfigStorage() {
@@ -122,8 +122,8 @@ public final class HiveMindConfigStorage {
         boolean syncChestplate = parseBoolean(props, HiveMindConfig.KEY_SYNC_CHESTPLATE, true);
         boolean syncLeggings = parseBoolean(props, HiveMindConfig.KEY_SYNC_LEGGINGS, true);
         boolean syncBoots = parseBoolean(props, HiveMindConfig.KEY_SYNC_BOOTS, true);
-        boolean syncMainHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_MAIN_HAND, true);
-        boolean syncOffHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_OFF_HAND, true);
+        boolean syncMainHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_MAIN_HAND, false);
+        boolean syncOffHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_OFF_HAND, false);
         boolean sharedStorage = parseBoolean(props, HiveMindConfig.KEY_SHARED_STORAGE, false);
         boolean visitorTutorialToasts = parseBoolean(props, HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, true);
 

@@ -19,7 +19,8 @@ Complete this checklist against the release-candidate JAR, not development class
 - [ ] Enable the narrator and traverse every control; label, value, tooltip/context, and disabled state are understandable.
 - [ ] In singleplayer as host, change each setting, close/reopen the screen, and confirm persistence and immediate behavior.
 - [ ] Join a remote multiplayer server as a non-host; server-owned controls must be blocked/read-only and must not change local/server config.
-- [ ] Toggle `syncHotbar`; confirm the main-hand control becomes coupled/disabled when expected and re-enables correctly.
+- [ ] Toggle `syncHotbar`; confirm the main-hand control (`syncMainHand`, default OFF) becomes disabled/OFF when `syncHotbar` is OFF and re-enables when `syncHotbar` is ON. With both ON, verify switching hotbar slots syncs the held item across members while active in-use animations (such as drawing a bow) remain individual so teammates' bows stay idle.
+- [ ] Confirm `syncOffHand` defaults to OFF; toggle it ON/OFF with items in offhand and verify runtime drop without duplication when disabled.
 - [ ] Toggle creative-death exclusion; confirm the dependent wipe option follows its enabled state.
 - [ ] Toggle shared mob sounds and each filter; confirm volume/filter controls expose the correct enabled state.
 - [ ] Reset to defaults, confirm the displayed values and persisted properties, then restart client/server and recheck.

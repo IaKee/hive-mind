@@ -185,16 +185,18 @@ public final class HiveMindConfig {
         boolean syncLeggings,
         boolean syncBoots
     ) {
+        public static final SlotSyncState DEFAULTS = new SlotSyncState(true, false, false, true, true, true, true);
         public static final SlotSyncState ALL_SYNCED = new SlotSyncState(true, true, true, true, true, true, true);
+
+        public boolean isMainHandSynced() {
+            return this.syncHotbar && this.syncMainHand;
+        }
 
         public boolean isHotbarSlotSynced(int slot) {
             if (slot < 0 || slot >= 9) {
                 return true;
             }
-            if (this.syncHotbar) {
-                return true;
-            }
-            return this.syncMainHand && slot == 0;
+            return this.syncHotbar;
         }
 
         public boolean isEquipmentSlotSynced(EquipmentSlot slot) {
@@ -204,7 +206,7 @@ public final class HiveMindConfig {
                 case LEGS -> this.syncLeggings;
                 case FEET -> this.syncBoots;
                 case OFFHAND -> this.syncOffHand;
-                case MAINHAND -> this.syncHotbar || this.syncMainHand;
+                case MAINHAND -> isMainHandSynced();
                 default -> true;
             };
         }
@@ -575,6 +577,10 @@ public final class HiveMindConfig {
         Consumer<SlotSyncState> beforeCommit
     ) {
         return DEFAULT_STORE.setBooleanSettingWithTransition(key, enabled, beforeCommit);
+    }
+
+    public static boolean isMainHandSynced() {
+        return DEFAULT_STORE.toHiveSettings().isMainHandSynced();
     }
 
     public static boolean isHotbarSlotSynced(int slot) {

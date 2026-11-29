@@ -72,8 +72,9 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private long recentMobSoundGameTime = Long.MIN_VALUE;
     private @Nullable SplashImpactState splashImpact = null;
     private boolean pendingInvalidAffinityChatWarning = false;
-    private HiveMindConfig.SlotSyncState lastAppliedSlotSync = HiveMindConfig.SlotSyncState.ALL_SYNCED;
+    private HiveMindConfig.SlotSyncState lastAppliedSlotSync = HiveMindConfig.SlotSyncState.DEFAULTS;
 
+    private boolean syncingSelectedSlot = false;
     private boolean syncingEffects = false;
     private boolean syncingHealth = false;
     private boolean syncingAffinityDamage = false;
@@ -175,6 +176,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.splashImpact = null;
         this.pendingInvalidAffinityChatWarning = false;
         this.lastAppliedSlotSync = configStore().getSlotSyncState();
+        this.syncingSelectedSlot = false;
         this.syncingEffects = false;
         this.syncingHealth = false;
         this.syncingAffinityDamage = false;
@@ -360,6 +362,8 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public void setPendingInvalidAffinityChatWarning(boolean pending) { this.pendingInvalidAffinityChatWarning = pending; }
     @Override public HiveMindConfig.SlotSyncState getLastAppliedSlotSync() { return this.lastAppliedSlotSync; }
     @Override public void setLastAppliedSlotSync(HiveMindConfig.SlotSyncState state) { this.lastAppliedSlotSync = state; }
+    @Override public boolean isSyncingSelectedSlot() { return this.syncingSelectedSlot; }
+    @Override public void setSyncingSelectedSlot(boolean syncing) { this.syncingSelectedSlot = syncing; }
     @Override public boolean isSyncingEffects() { return this.syncingEffects; }
     @Override public void setSyncingEffects(boolean syncing) { this.syncingEffects = syncing; }
     @Override public boolean isSyncingHealth() { return this.syncingHealth; }

@@ -41,6 +41,10 @@ class HiveMindConfigTest {
         assertFalse(Files.exists(HiveMindConfig.getBackupPath(configPath)));
         assertEquals(100, HiveMindConfig.getAffinityPercent());
         assertTrue(HiveMindConfig.isVisitorTutorialToastsEnabled());
+        assertTrue(HiveMindConfig.isSyncHotbarEnabled());
+        assertFalse(HiveMindConfig.isSyncMainHandEnabled());
+        assertFalse(HiveMindConfig.isMainHandSynced());
+        assertFalse(HiveMindConfig.isSyncOffHandEnabled());
         assertFalse(HiveMindConfig.isSharedStorageEnabled());
     }
 

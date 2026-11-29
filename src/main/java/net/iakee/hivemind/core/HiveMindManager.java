@@ -320,7 +320,7 @@ public final class HiveMindManager {
             coordinator.inventoryAndAmmo().prepareSlotSyncTransition(
                 initiator,
                 HiveMindConfig.getSlotSyncState(),
-                HiveMindConfig.SlotSyncState.ALL_SYNCED
+                HiveMindConfig.SlotSyncState.DEFAULTS
             );
             boolean persisted = HiveMindConfig.resetToDefaults();
             coordinator.teamLifecycle().onConfigChanged();
@@ -429,6 +429,13 @@ public final class HiveMindManager {
         HiveMindCoordinator coordinator = coordinatorForEntity(source);
         if (coordinator != null) {
             coordinator.inventoryAndAmmo().broadcastInventoryChanges(source);
+        }
+    }
+
+    public static void onPlayerSelectedSlotChanged(ServerPlayer source, int newSlot) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(source);
+        if (coordinator != null) {
+            coordinator.inventoryAndAmmo().onPlayerSelectedSlotChanged(source, newSlot);
         }
     }
 

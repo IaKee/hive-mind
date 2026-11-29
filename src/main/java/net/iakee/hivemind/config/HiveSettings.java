@@ -55,8 +55,8 @@ public record HiveSettings(
     ) {
         static final Codec<SlotGroup> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.BOOL.optionalFieldOf("sync_hotbar", true).forGetter(SlotGroup::syncHotbar),
-            Codec.BOOL.optionalFieldOf("sync_main_hand", true).forGetter(SlotGroup::syncMainHand),
-            Codec.BOOL.optionalFieldOf("sync_off_hand", true).forGetter(SlotGroup::syncOffHand),
+            Codec.BOOL.optionalFieldOf("sync_main_hand", false).forGetter(SlotGroup::syncMainHand),
+            Codec.BOOL.optionalFieldOf("sync_off_hand", false).forGetter(SlotGroup::syncOffHand),
             Codec.BOOL.optionalFieldOf("sync_helmet", true).forGetter(SlotGroup::syncHelmet),
             Codec.BOOL.optionalFieldOf("sync_chestplate", true).forGetter(SlotGroup::syncChestplate),
             Codec.BOOL.optionalFieldOf("sync_leggings", true).forGetter(SlotGroup::syncLeggings),
@@ -127,7 +127,7 @@ public record HiveSettings(
     }
 
     public static final Codec<HiveSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-        SlotGroup.CODEC.optionalFieldOf("slots", new SlotGroup(true, true, true, true, true, true, true)).forGetter(HiveSettings::toSlotGroup),
+        SlotGroup.CODEC.optionalFieldOf("slots", new SlotGroup(true, false, false, true, true, true, true)).forGetter(HiveSettings::toSlotGroup),
         CombatDeathGroup.CODEC.optionalFieldOf("combat_death", new CombatDeathGroup(true, true, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, true, true, true, false)).forGetter(HiveSettings::toCombatDeathGroup),
         ProgressionAudioGroup.CODEC.optionalFieldOf("progression_audio", new ProgressionAudioGroup(1.0F, 1.0F, HiveMindConfig.MAX_AFFINITY, true, true, true, true, true, true, MobSoundFilter.ALL, HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME, true)).forGetter(HiveSettings::toProgressionAudioGroup),
         Codec.BOOL.optionalFieldOf("shared_storage", false).forGetter(HiveSettings::sharedStorage)
@@ -166,8 +166,8 @@ public record HiveSettings(
             true,
             true,
             true,
-            true,
-            true,
+            false,
+            false,
             false
         );
     }
@@ -401,11 +401,15 @@ public record HiveSettings(
         );
     }
 
+    public boolean isMainHandSynced() {
+        return this.syncHotbar && this.syncMainHand;
+    }
+
     public boolean isHotbarSlotSynced(int slot) {
         if (slot < 0 || slot >= 9) {
             return true;
         }
-        return this.syncHotbar || (this.syncMainHand && slot == 0);
+        return this.syncHotbar;
     }
 
     public boolean isEquipmentSlotSynced(EquipmentSlot slot) {
@@ -415,7 +419,7 @@ public record HiveSettings(
             case LEGS -> this.syncLeggings;
             case FEET -> this.syncBoots;
             case OFFHAND -> this.syncOffHand;
-            case MAINHAND -> this.syncHotbar || this.syncMainHand;
+            case MAINHAND -> isMainHandSynced();
             default -> true;
         };
     }

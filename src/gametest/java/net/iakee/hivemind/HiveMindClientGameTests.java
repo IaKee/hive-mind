@@ -117,19 +117,39 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     throw new AssertionError("Expected option widgets inside HiveMindSettingsScreen OptionsList");
                 }
 
-                // 1. Verify Sync Hotbar <-> Main Hand coupling
+                // 1. Verify Sync Hotbar <-> Main Hand coupling & Offhand default OFF
                 CycleButton<?> syncHotbarBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_hotbar");
                 CycleButton<?> mainHandBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_main_hand");
-                if (mainHandBtn.active) {
-                    throw new AssertionError("Main Hand button must start inactive/coupled when Sync Hotbar is ON");
+                CycleButton<?> offHandBtn = findCycleButtonByPrefix(optionWidgets, "hivemind.settings.sync_off_hand");
+                if (!mainHandBtn.active || HiveMindConfig.isSyncMainHandEnabled()) {
+                    throw new AssertionError("Main Hand button must start active and OFF when Sync Hotbar is ON");
+                }
+                if (HiveMindConfig.isSyncOffHandEnabled()) {
+                    throw new AssertionError("Offhand sync must default to OFF");
+                }
+                pressButton(mainHandBtn);
+                if (!HiveMindConfig.isSyncMainHandEnabled()) {
+                    throw new AssertionError("Toggling Main Hand ON while Sync Hotbar is ON must update config");
                 }
                 pressButton(syncHotbarBtn);
-                if (!mainHandBtn.active || HiveMindConfig.isSyncHotbarEnabled()) {
-                    throw new AssertionError("Toggling Sync Hotbar OFF must enable Main Hand button and update config");
+                if (mainHandBtn.active || HiveMindConfig.isSyncHotbarEnabled() || HiveMindConfig.isMainHandSynced()) {
+                    throw new AssertionError("Toggling Sync Hotbar OFF must disable Main Hand button and effective main-hand sync");
                 }
                 pressButton(syncHotbarBtn);
-                if (mainHandBtn.active || !HiveMindConfig.isSyncHotbarEnabled()) {
-                    throw new AssertionError("Toggling Sync Hotbar back ON must re-couple Main Hand button");
+                if (!mainHandBtn.active || !HiveMindConfig.isSyncHotbarEnabled() || !HiveMindConfig.isMainHandSynced()) {
+                    throw new AssertionError("Toggling Sync Hotbar back ON must re-enable Main Hand button and preserve main-hand preference");
+                }
+                pressButton(mainHandBtn);
+                if (HiveMindConfig.isSyncMainHandEnabled()) {
+                    throw new AssertionError("Toggling Main Hand back OFF must update config");
+                }
+                pressButton(offHandBtn);
+                if (!HiveMindConfig.isSyncOffHandEnabled()) {
+                    throw new AssertionError("Toggling Offhand ON must update config");
+                }
+                pressButton(offHandBtn);
+                if (HiveMindConfig.isSyncOffHandEnabled()) {
+                    throw new AssertionError("Toggling Offhand back OFF must restore config");
                 }
 
                 // 2. Verify Ignore Creative on Death <-> Wipe Inv (Creative) coupling
@@ -278,6 +298,8 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                 // 4c. Mutate settings and verify Reset Defaults button restores defaults and persists across load()
                 HiveMindConfig.setAffinityPercent(45);
                 HiveMindConfig.setSyncHotbar(false);
+                HiveMindConfig.setSyncMainHand(true);
+                HiveMindConfig.setSyncOffHand(true);
                 HiveMindConfig.setSharedStorage(true);
                 HiveMindConfig.setVisitorTutorialToasts(false);
                 minecraft.gui.setScreen(new HiveMindSettingsScreen(new TitleScreen(), minecraft.options));
@@ -286,6 +308,8 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                 HiveMindConfig.load();
                 if (HiveMindConfig.getAffinityPercent() != 100
                     || !HiveMindConfig.isSyncHotbarEnabled()
+                    || HiveMindConfig.isSyncMainHandEnabled()
+                    || HiveMindConfig.isSyncOffHandEnabled()
                     || HiveMindConfig.isSharedStorageEnabled()
                     || !HiveMindConfig.isVisitorTutorialToastsEnabled()) {
                     throw new AssertionError("Reset Defaults button must restore and persist default settings across load()");

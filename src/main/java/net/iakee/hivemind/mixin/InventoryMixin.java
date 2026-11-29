@@ -42,6 +42,13 @@ public class InventoryMixin implements HiveInventoryAccess {
         this.items = items;
     }
 
+    @Inject(method = "setSelectedSlot", at = @At("RETURN"))
+    private void hivemind$onSelectedSlotChanged(int selected, CallbackInfo ci) {
+        if (!this.player.level().isClientSide() && this.player instanceof ServerPlayer serverPlayer) {
+            HiveMindManager.onPlayerSelectedSlotChanged(serverPlayer, selected);
+        }
+    }
+
     @Inject(method = "dropAll", at = @At("HEAD"), cancellable = true)
     private void hivemind$redirectDeathDropAll(CallbackInfo ci) {
         ServerPlayer dropTarget = HiveMindManager.resolveDeathLootTarget(this.player);

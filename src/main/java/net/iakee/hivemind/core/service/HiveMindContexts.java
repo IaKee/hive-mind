@@ -69,6 +69,10 @@ public final class HiveMindContexts {
 
         Set<UUID> pendingStopUseSyncs();
 
+        boolean isSyncingSelectedSlot();
+
+        void setSyncingSelectedSlot(boolean syncing);
+
         void setLastAppliedSlotSync(HiveMindConfig.SlotSyncState state);
     }
 
