@@ -20,10 +20,14 @@ import net.minecraft.world.scores.PlayerTeam;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -43,9 +47,25 @@ public final class HiveManagementService {
     static final long BASE_PASSWORD_COOLDOWN_MS = 5_000L;
     static final long MAX_PASSWORD_COOLDOWN_MS = 60_000L;
     static final long RATE_LIMIT_NOTICE_INTERVAL_MS = 2_000L;
+    static final long INVITE_TTL_TICKS = 20L * 60L * 5L;
+    static final long INVITE_RESEND_COOLDOWN_TICKS = 20L * 10L;
+    static final long INVITE_RATE_WINDOW_TICKS = 20L * 10L;
+    static final int MAX_INVITES_PER_WINDOW = 5;
+    static final int MAX_PENDING_INVITES_PER_TARGET = 20;
+
+    static final Comparator<HiveMindStateSyncPayload.MemberSummary> MEMBER_COMPARATOR = Comparator
+        .comparing(HiveMindStateSyncPayload.MemberSummary::leader, Comparator.reverseOrder())
+        .thenComparing(HiveMindStateSyncPayload.MemberSummary::online, Comparator.reverseOrder())
+        .thenComparing(HiveMindStateSyncPayload.MemberSummary::name, String.CASE_INSENSITIVE_ORDER);
 
     private final HiveMindContexts.TeamLifecycle ctx;
     private final PasswordRateLimiter passwordRateLimiter = new PasswordRateLimiter(System::currentTimeMillis);
+    private final InviteRateLimiter inviteRateLimiter = new InviteRateLimiter();
+    private boolean pendingStateSyncAll = false;
+    private final Set<String> pendingStateSyncHives = new HashSet<>();
+    private final Set<UUID> pendingStateSyncPlayers = new HashSet<>();
+    private final Set<UUID> forceStateSyncPlayers = new HashSet<>();
+    private final Map<UUID, HiveMindStateSyncPayload> lastSentStateSyncs = new HashMap<>();
 
     public HiveManagementService(HiveMindContexts.TeamLifecycle ctx) {
         this.ctx = ctx;
@@ -53,6 +73,22 @@ public final class HiveManagementService {
 
     public void resetTransientState() {
         this.passwordRateLimiter.clear();
+        this.inviteRateLimiter.clear();
+        this.pendingStateSyncAll = false;
+        this.pendingStateSyncHives.clear();
+        this.pendingStateSyncPlayers.clear();
+        this.forceStateSyncPlayers.clear();
+        this.lastSentStateSyncs.clear();
+    }
+
+    public void onPlayerDisconnected(UUID playerUuid) {
+        this.pendingStateSyncPlayers.remove(playerUuid);
+        this.forceStateSyncPlayers.remove(playerUuid);
+        this.lastSentStateSyncs.remove(playerUuid);
+    }
+
+    public void onHiveRemoved(String hiveId) {
+        pruneInvitesForHive(hiveId);
     }
 
     public static String displayName(String hiveId) {
@@ -195,7 +231,7 @@ public final class HiveManagementService {
             return;
         }
         boolean isLeader = targetHive.isLeader(player.getUUID());
-        boolean hasInvite = hasPendingInvite(player.getUUID(), targetHiveId);
+        boolean hasInvite = getValidPendingInvite(player.getUUID(), targetHiveId, currentGameTime()) != null;
         if (!isAdmin && !isLeader && !hasInvite) {
             HivePrivacyMode mode = targetHive.getPrivacyMode();
             if (mode == HivePrivacyMode.INVITE_ONLY) {
@@ -282,13 +318,14 @@ public final class HiveManagementService {
         switch (action) {
             case LEAVE -> handleLeaveHive(actor);
             case ACCEPT_INVITE -> {
-                if (hasPendingInvite(actor.getUUID(), payload.targetHiveId())) {
+                if (getValidPendingInvite(actor.getUUID(), payload.targetHiveId(), currentGameTime()) != null) {
                     if (!ensureCanDepart(actor, this.ctx.resolvePlayerHiveId(actor))) {
                         return;
                     }
                     clearPendingInvite(actor.getUUID(), payload.targetHiveId());
                     forceJoinFromInvite(actor, payload.targetHiveId());
                 } else {
+                    clearPendingInvite(actor.getUUID(), payload.targetHiveId());
                     sendError(actor, "hivemind.gui.error.invite_expired");
                     syncStateToPlayer(actor);
                 }
@@ -386,11 +423,16 @@ public final class HiveManagementService {
         }
 
         HiveSettings next = payload.applyTo(hive.effectiveSettings()).sanitized();
+        boolean wasCustomSettings = hive.isCustomSettings();
         hive.setCustomSettings(true);
         hive.setSettings(next);
         data.setDirty();
         this.ctx.teamLifecycle().onHiveSettingsChanged(hive, actor);
-        syncStateToAll();
+        if (wasCustomSettings) {
+            syncStateToHive(hive.getId());
+        } else {
+            syncStateToAll();
+        }
     }
 
     public void handleUpdateVisitorToasts(ServerPlayer actor, boolean enabled) {
@@ -413,19 +455,116 @@ public final class HiveManagementService {
         sendError(actor, "hivemind.command.settings_save_failed", reason);
     }
 
+    public void syncStateOnJoin(ServerPlayer player) {
+        if (player == null || player.connection == null) {
+            return;
+        }
+        MinecraftServer server = this.ctx.server();
+        SyncSnapshot snapshot = SyncSnapshot.capture(this.ctx, server);
+        HiveMindStateSyncPayload payload = buildStateSyncPayload(player, snapshot, currentGameTime());
+        this.lastSentStateSyncs.put(player.getUUID(), payload);
+        HiveMindNetworking.sendHiveState(player, payload);
+        // Notify other online players once at the end of the tick; lastSentStateSyncs suppresses duplicate sends to player.
+        syncStateToAll();
+    }
+
     public void syncStateToPlayer(ServerPlayer player) {
         if (player != null && player.connection != null) {
-            HiveMindNetworking.sendHiveState(player, buildStateSyncPayload(player));
+            UUID uuid = player.getUUID();
+            this.pendingStateSyncPlayers.add(uuid);
+            this.forceStateSyncPlayers.add(uuid);
+        }
+    }
+
+    public void syncStateToHive(String hiveId) {
+        if (hiveId != null && !hiveId.isBlank()) {
+            this.pendingStateSyncHives.add(hiveId);
         }
     }
 
     public void syncStateToAll() {
-        for (ServerPlayer player : this.ctx.server().getPlayerList().getPlayers()) {
-            syncStateToPlayer(player);
+        this.pendingStateSyncAll = true;
+    }
+
+    public void onEndServerTick(long gameTime) {
+        if (!this.ctx.pendingInvites().isEmpty()) {
+            pruneExpiredAndInvalidInvites(gameTime);
+        }
+        flushPendingStateSyncs(gameTime);
+    }
+
+    private void flushPendingStateSyncs(long gameTime) {
+        if (!this.pendingStateSyncAll
+            && this.pendingStateSyncHives.isEmpty()
+            && this.pendingStateSyncPlayers.isEmpty()) {
+            return;
+        }
+
+        boolean syncAll = this.pendingStateSyncAll;
+        Set<String> targetHives = syncAll || this.pendingStateSyncHives.isEmpty()
+            ? Set.of()
+            : Set.copyOf(this.pendingStateSyncHives);
+        Set<UUID> targetPlayers = syncAll || this.pendingStateSyncPlayers.isEmpty()
+            ? Set.of()
+            : Set.copyOf(this.pendingStateSyncPlayers);
+        Set<UUID> forcePlayers = this.forceStateSyncPlayers.isEmpty()
+            ? Set.of()
+            : Set.copyOf(this.forceStateSyncPlayers);
+
+        this.pendingStateSyncAll = false;
+        this.pendingStateSyncHives.clear();
+        this.pendingStateSyncPlayers.clear();
+        this.forceStateSyncPlayers.clear();
+
+        MinecraftServer server = this.ctx.server();
+        List<ServerPlayer> recipients;
+        if (syncAll) {
+            recipients = server.getPlayerList().getPlayers();
+        } else {
+            Map<UUID, ServerPlayer> uniqueRecipients = new LinkedHashMap<>();
+            for (String hiveId : targetHives) {
+                for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
+                    uniqueRecipients.put(member.getUUID(), member);
+                }
+            }
+            for (UUID playerUuid : targetPlayers) {
+                ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
+                if (player != null) {
+                    uniqueRecipients.put(player.getUUID(), player);
+                }
+            }
+            recipients = List.copyOf(uniqueRecipients.values());
+        }
+
+        if (recipients.isEmpty()) {
+            return;
+        }
+
+        SyncSnapshot snapshot = SyncSnapshot.capture(this.ctx, server);
+        for (ServerPlayer recipient : recipients) {
+            if (recipient == null || recipient.connection == null) {
+                continue;
+            }
+            UUID uuid = recipient.getUUID();
+            HiveMindStateSyncPayload payload = buildStateSyncPayload(recipient, snapshot, gameTime);
+            boolean force = forcePlayers.contains(uuid);
+            if (force || !payload.equals(this.lastSentStateSyncs.get(uuid))) {
+                this.lastSentStateSyncs.put(uuid, payload);
+                HiveMindNetworking.sendHiveState(recipient, payload);
+            }
         }
     }
 
     public HiveMindStateSyncPayload buildStateSyncPayload(ServerPlayer player) {
+        MinecraftServer server = this.ctx.server();
+        return buildStateSyncPayload(player, SyncSnapshot.capture(this.ctx, server), currentGameTime());
+    }
+
+    private HiveMindStateSyncPayload buildStateSyncPayload(
+        ServerPlayer player,
+        SyncSnapshot snapshot,
+        long gameTime
+    ) {
         MinecraftServer server = this.ctx.server();
         ServerScoreboard scoreboard = server.getScoreboard();
         HiveMindData data = this.ctx.data();
@@ -449,9 +588,9 @@ public final class HiveManagementService {
         HiveSettings effectiveSettings = currentHive != null ? currentHive.effectiveSettings() : HiveMindConfig.toHiveSettings();
 
         List<HiveMindStateSyncPayload.MemberSummary> currentMembers = buildMemberList(currentHiveId, currentHive, currentLeaderUuid);
-        List<HiveMindStateSyncPayload.HiveSummary> hives = buildHiveList(scoreboard, data, currentHiveId, isAdmin);
-        List<HiveMindStateSyncPayload.InviteSummary> invites = buildInviteList(player.getUUID(), scoreboard, data);
-        List<HiveMindStateSyncPayload.PlayerSummary> invitable = buildInvitableList(server, player, currentHiveId);
+        List<HiveMindStateSyncPayload.HiveSummary> hives = buildHiveList(snapshot, currentHiveId, isAdmin);
+        List<HiveMindStateSyncPayload.InviteSummary> invites = buildInviteList(player.getUUID(), server, scoreboard, data, gameTime);
+        List<HiveMindStateSyncPayload.PlayerSummary> invitable = buildInvitableList(snapshot, player.getUUID(), currentHiveId);
 
         return new HiveMindStateSyncPayload(
             currentHiveId,
@@ -475,12 +614,18 @@ public final class HiveManagementService {
         );
     }
 
+    static List<HiveMindStateSyncPayload.MemberSummary> sortMembers(List<HiveMindStateSyncPayload.MemberSummary> members) {
+        List<HiveMindStateSyncPayload.MemberSummary> list = new ArrayList<>(members);
+        list.sort(MEMBER_COMPARATOR);
+        return List.copyOf(list);
+    }
+
     private List<HiveMindStateSyncPayload.MemberSummary> buildMemberList(
         String hiveId,
         @Nullable HiveMind hive,
         @Nullable UUID leaderUuid
     ) {
-        Map<UUID, HiveMindStateSyncPayload.MemberSummary> map = new java.util.LinkedHashMap<>();
+        Map<UUID, HiveMindStateSyncPayload.MemberSummary> map = new LinkedHashMap<>();
         List<ServerPlayer> online = this.ctx.getOnlineMembers(hiveId);
         for (ServerPlayer member : online) {
             UUID uuid = member.getUUID();
@@ -497,62 +642,42 @@ public final class HiveManagementService {
                 new HiveMindStateSyncPayload.MemberSummary(uuid, name, false, uuid.equals(leaderUuid))
             ));
         }
-        List<HiveMindStateSyncPayload.MemberSummary> list = new ArrayList<>(map.values());
-        list.sort(Comparator
-            .comparing(HiveMindStateSyncPayload.MemberSummary::leader).reversed()
-            .thenComparing(HiveMindStateSyncPayload.MemberSummary::online).reversed()
-            .thenComparing(HiveMindStateSyncPayload.MemberSummary::name, String.CASE_INSENSITIVE_ORDER));
-        return List.copyOf(list);
+        return sortMembers(List.copyOf(map.values()));
     }
 
     private List<HiveMindStateSyncPayload.HiveSummary> buildHiveList(
-        ServerScoreboard scoreboard,
-        HiveMindData data,
+        SyncSnapshot snapshot,
         String currentHiveId,
         boolean viewerIsAdmin
     ) {
-        List<HiveMindStateSyncPayload.HiveSummary> list = new ArrayList<>();
-        // Always include general "world" (default) hive first.
-        HiveMind worldHive = data.getIfPresent(HiveMindData.DEFAULT_HIVE_ID);
-        int worldOnline = this.ctx.getOnlineMembers(HiveMindData.DEFAULT_HIVE_ID).size();
+        List<HiveMindStateSyncPayload.HiveSummary> list = new ArrayList<>(1 + snapshot.teamEntries().size());
         list.add(new HiveMindStateSyncPayload.HiveSummary(
             HiveMindData.DEFAULT_HIVE_ID,
             WORLD_DISPLAY_NAME,
             HivePrivacyMode.OPEN,
             "",
-            worldOnline,
-            worldOnline,
-            worldHive != null && worldHive.isCustomSettings(),
+            snapshot.worldOnlineCount(),
+            snapshot.worldOnlineCount(),
+            snapshot.worldCustomSettings(),
             HiveMindData.DEFAULT_HIVE_ID.equals(currentHiveId)
         ));
 
-        for (PlayerTeam team : scoreboard.getPlayerTeams()) {
-            String hiveId = HiveMindData.TEAM_HIVE_PREFIX + team.getName();
-            boolean isCurrent = hiveId.equals(currentHiveId);
-            if (!isCurrent && !HiveMindStateSyncPayload.fitsTextLimit(hiveId)) {
-                // Vanilla /team names have no length limit; such teams cannot be addressed by the GUI payloads.
+        for (SyncSnapshot.TeamEntry entry : snapshot.teamEntries()) {
+            boolean isCurrent = entry.hiveId().equals(currentHiveId);
+            if (!isCurrent && !entry.fitsTextLimit()) {
                 continue;
             }
-            HiveMind hive = data.getIfPresent(hiveId);
-            if (hive != null && hive.isOrphaned()) {
+            if (!entry.managed() && !viewerIsAdmin && !isCurrent) {
                 continue;
             }
-            boolean managed = hive != null && hive.isManaged();
-            if (!managed && !viewerIsAdmin && !isCurrent) {
-                // Plain /team teams are admin-assigned; non-admins cannot join them through the GUI.
-                continue;
-            }
-            int online = this.ctx.getOnlineMembers(hiveId).size();
-            int known = hive != null ? hive.getKnownMembers().size() : 0;
-            int total = Math.max(Math.max(online, known), team.getPlayers().size());
             list.add(new HiveMindStateSyncPayload.HiveSummary(
-                hiveId,
-                team.getName(),
-                hive != null ? hive.getPrivacyMode() : HivePrivacyMode.OPEN,
-                hive != null ? hive.getLeaderName() : "",
-                online,
-                total,
-                hive != null && hive.isCustomSettings(),
+                entry.hiveId(),
+                entry.teamName(),
+                entry.privacyMode(),
+                entry.leaderName(),
+                entry.onlineCount(),
+                entry.totalCount(),
+                entry.customSettings(),
                 isCurrent
             ));
         }
@@ -561,26 +686,25 @@ public final class HiveManagementService {
 
     private List<HiveMindStateSyncPayload.InviteSummary> buildInviteList(
         UUID playerUuid,
+        MinecraftServer server,
         ServerScoreboard scoreboard,
-        HiveMindData data
+        HiveMindData data,
+        long gameTime
     ) {
-        Set<String> inviteHiveIds = this.ctx.pendingInvites().get(playerUuid);
-        if (inviteHiveIds == null || inviteHiveIds.isEmpty()) {
+        Map<String, HiveMindContexts.PendingInvite> inviteMap = this.ctx.pendingInvites().get(playerUuid);
+        if (inviteMap == null || inviteMap.isEmpty()) {
             return List.of();
         }
+        // Strictly read-only: invalid/expired entries are pruned during server tick or hive mutations.
         List<HiveMindStateSyncPayload.InviteSummary> invites = new ArrayList<>();
-        inviteHiveIds.removeIf(hiveId -> {
-            if (!hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
-                return true;
+        for (HiveMindContexts.PendingInvite invite : inviteMap.values()) {
+            if (!isInviteValid(server, scoreboard, data, invite, gameTime)) {
+                continue;
             }
-            String teamName = hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
-            return scoreboard.getPlayerTeam(teamName) == null;
-        });
-        for (String hiveId : inviteHiveIds) {
-            HiveMind hive = data.getIfPresent(hiveId);
+            HiveMind hive = data.getIfPresent(invite.hiveId());
             invites.add(new HiveMindStateSyncPayload.InviteSummary(
-                hiveId,
-                displayName(hiveId),
+                invite.hiveId(),
+                displayName(invite.hiveId()),
                 hive != null ? hive.getLeaderName() : ""
             ));
         }
@@ -588,26 +712,96 @@ public final class HiveManagementService {
     }
 
     private List<HiveMindStateSyncPayload.PlayerSummary> buildInvitableList(
-        MinecraftServer server,
-        ServerPlayer requester,
+        SyncSnapshot snapshot,
+        UUID requesterUuid,
         String currentHiveId
     ) {
         List<HiveMindStateSyncPayload.PlayerSummary> players = new ArrayList<>();
-        for (ServerPlayer candidate : server.getPlayerList().getPlayers()) {
-            if (candidate.getUUID().equals(requester.getUUID())) {
+        for (SyncSnapshot.OnlinePlayerEntry candidate : snapshot.onlinePlayers()) {
+            if (candidate.uuid().equals(requesterUuid)) {
                 continue;
             }
-            String candidateHiveId = this.ctx.resolvePlayerHiveId(candidate);
-            if (!currentHiveId.equals(candidateHiveId)) {
+            if (!currentHiveId.equals(candidate.hiveId())) {
                 players.add(new HiveMindStateSyncPayload.PlayerSummary(
-                    candidate.getUUID(),
-                    candidate.getGameProfile().name(),
-                    displayName(candidateHiveId)
+                    candidate.uuid(),
+                    candidate.name(),
+                    candidate.hiveDisplayName()
                 ));
             }
         }
-        players.sort(Comparator.comparing(HiveMindStateSyncPayload.PlayerSummary::name, String.CASE_INSENSITIVE_ORDER));
         return List.copyOf(players);
+    }
+
+    private record SyncSnapshot(
+        int worldOnlineCount,
+        boolean worldCustomSettings,
+        List<TeamEntry> teamEntries,
+        List<OnlinePlayerEntry> onlinePlayers
+    ) {
+        private record TeamEntry(
+            String hiveId,
+            String teamName,
+            HivePrivacyMode privacyMode,
+            String leaderName,
+            int onlineCount,
+            int totalCount,
+            boolean customSettings,
+            boolean managed,
+            boolean fitsTextLimit
+        ) {
+        }
+
+        private record OnlinePlayerEntry(UUID uuid, String name, String hiveId, String hiveDisplayName) {
+        }
+
+        static SyncSnapshot capture(HiveMindContexts.TeamLifecycle ctx, MinecraftServer server) {
+            ServerScoreboard scoreboard = server.getScoreboard();
+            HiveMindData data = ctx.data();
+
+            HiveMind worldHive = data.getIfPresent(HiveMindData.DEFAULT_HIVE_ID);
+            int worldOnline = ctx.getOnlineMembers(HiveMindData.DEFAULT_HIVE_ID).size();
+            boolean worldCustom = worldHive != null && worldHive.isCustomSettings();
+
+            List<TeamEntry> teams = new ArrayList<>();
+            for (PlayerTeam team : scoreboard.getPlayerTeams()) {
+                String hiveId = HiveMindData.TEAM_HIVE_PREFIX + team.getName();
+                HiveMind hive = data.getIfPresent(hiveId);
+                if (hive != null && hive.isOrphaned()) {
+                    continue;
+                }
+                int online = ctx.getOnlineMembers(hiveId).size();
+                int known = hive != null ? hive.getKnownMembers().size() : 0;
+                int total = Math.max(Math.max(online, known), team.getPlayers().size());
+                teams.add(new TeamEntry(
+                    hiveId,
+                    team.getName(),
+                    hive != null ? hive.getPrivacyMode() : HivePrivacyMode.OPEN,
+                    hive != null ? hive.getLeaderName() : "",
+                    online,
+                    total,
+                    hive != null && hive.isCustomSettings(),
+                    hive != null && hive.isManaged(),
+                    HiveMindStateSyncPayload.fitsTextLimit(hiveId)
+                ));
+            }
+
+            List<ServerPlayer> serverPlayers = server.getPlayerList().getPlayers();
+            List<OnlinePlayerEntry> players = new ArrayList<>(serverPlayers.size());
+            for (ServerPlayer candidate : serverPlayers) {
+                String candidateHiveId = ctx.getAttachedHiveId(candidate.getUUID());
+                if (candidateHiveId == null) {
+                    candidateHiveId = ctx.resolvePlayerHiveId(candidate);
+                }
+                players.add(new OnlinePlayerEntry(
+                    candidate.getUUID(),
+                    candidate.getGameProfile().name(),
+                    candidateHiveId,
+                    displayName(candidateHiveId)
+                ));
+            }
+            players.sort(Comparator.comparing(OnlinePlayerEntry::name, String.CASE_INSENSITIVE_ORDER));
+            return new SyncSnapshot(worldOnline, worldCustom, List.copyOf(teams), List.copyOf(players));
+        }
     }
 
     private void forceJoinFromInvite(ServerPlayer player, String targetHiveId) {
@@ -651,7 +845,8 @@ public final class HiveManagementService {
             sendError(actor, "hivemind.gui.error.cannot_manage_world");
             return;
         }
-        HiveMind hive = this.ctx.data().getIfPresent(hiveId);
+        HiveMindData data = this.ctx.data();
+        HiveMind hive = data.getIfPresent(hiveId);
         if (hive == null || !canManageHive(actor, hive)) {
             sendError(actor, "hivemind.gui.error.not_leader");
             return;
@@ -666,9 +861,43 @@ public final class HiveManagementService {
             syncStateToPlayer(actor);
             return;
         }
+
+        long nowTick = currentGameTime();
+        MinecraftServer server = this.ctx.server();
+        ServerScoreboard scoreboard = server.getScoreboard();
+        Map<String, HiveMindContexts.PendingInvite> targetInvites = this.ctx.pendingInvites().get(target.getUUID());
+        if (targetInvites != null) {
+            HiveMindContexts.PendingInvite existing = targetInvites.get(hiveId);
+            if (existing != null) {
+                if (isInviteValid(server, scoreboard, data, existing, nowTick)) {
+                    sendError(actor, "hivemind.gui.error.invite_already_pending", target.getGameProfile().name(), displayName(hiveId));
+                    syncStateToPlayer(actor);
+                    return;
+                }
+                clearPendingInvite(target.getUUID(), hiveId);
+                targetInvites = this.ctx.pendingInvites().get(target.getUUID());
+            }
+            if (targetInvites != null && targetInvites.size() >= MAX_PENDING_INVITES_PER_TARGET) {
+                sendError(actor, "hivemind.gui.error.invite_rate_limited");
+                return;
+            }
+        }
+        if (!this.inviteRateLimiter.canSendInvite(actor.getUUID(), hiveId, target.getUUID(), nowTick)) {
+            sendError(actor, "hivemind.gui.error.invite_rate_limited");
+            return;
+        }
+
+        this.inviteRateLimiter.recordInvite(actor.getUUID(), hiveId, target.getUUID(), nowTick);
+        boolean issuedByNonLeaderAdmin = !hive.isLeader(actor.getUUID()) && HiveMindCommand.canUseCommands(actor);
         this.ctx.pendingInvites()
-            .computeIfAbsent(target.getUUID(), ignored -> new LinkedHashSet<>())
-            .add(hiveId);
+            .computeIfAbsent(target.getUUID(), ignored -> new LinkedHashMap<>())
+            .put(hiveId, new HiveMindContexts.PendingInvite(
+                hiveId,
+                actor.getUUID(),
+                issuedByNonLeaderAdmin,
+                nowTick,
+                nowTick + INVITE_TTL_TICKS
+            ));
 
         sendInfo(actor, "hivemind.gui.info.invite_sent", target.getGameProfile().name(), displayName(hiveId));
         sendInfo(target, "hivemind.gui.info.invite_received", actor.getGameProfile().name(), displayName(hiveId));
@@ -718,6 +947,7 @@ public final class HiveManagementService {
             hive.removeKnownMember(targetUuid);
             if (targetUuid.equals(hive.getLeaderUuid())) {
                 hive.setLeader(actor.getUUID(), actor.getGameProfile().name());
+                pruneInvalidInvitesForHive(hiveId, hive, currentGameTime());
             }
             data.setDirty();
         } finally {
@@ -754,6 +984,7 @@ public final class HiveManagementService {
             return;
         }
         hive.setLeader(targetUuid, targetName);
+        pruneInvalidInvitesForHive(hiveId, hive, currentGameTime());
         data.setDirty();
         sendInfo(actor, "hivemind.gui.info.leader_transferred", targetName);
         if (onlineTarget != null && onlineTarget != actor) {
@@ -795,9 +1026,7 @@ public final class HiveManagementService {
                 scoreboard.removePlayerTeam(team);
             }
             data.removeHive(hiveId);
-            for (Set<String> invites : this.ctx.pendingInvites().values()) {
-                invites.remove(hiveId);
-            }
+            pruneInvitesForHive(hiveId);
             data.setDirty();
         } finally {
             this.ctx.teamLifecycle().endTeamMutation();
@@ -845,6 +1074,7 @@ public final class HiveManagementService {
             } else {
                 oldHive.clearLeader();
             }
+            pruneInvalidInvitesForHive(oldHiveId, oldHive, currentGameTime());
         }
         String oldTeamName = oldHiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
         PlayerTeam oldTeam = scoreboard.getPlayerTeam(oldTeamName);
@@ -853,6 +1083,7 @@ public final class HiveManagementService {
             if (oldTeam.getPlayers().isEmpty()) {
                 scoreboard.removePlayerTeam(oldTeam);
                 data.removeHive(oldHiveId);
+                pruneInvitesForHive(oldHiveId);
             }
         }
     }
@@ -887,17 +1118,116 @@ public final class HiveManagementService {
             && team.getPlayers().contains(player.getScoreboardName());
     }
 
-    private boolean hasPendingInvite(UUID playerUuid, String hiveId) {
-        Set<String> invites = this.ctx.pendingInvites().get(playerUuid);
-        return invites != null && invites.contains(hiveId);
+    private long currentGameTime() {
+        MinecraftServer server = this.ctx.server();
+        return server.overworld() != null ? server.overworld().getGameTime() : 0L;
+    }
+
+    private HiveMindContexts.@Nullable PendingInvite getValidPendingInvite(UUID playerUuid, String hiveId, long nowTick) {
+        Map<String, HiveMindContexts.PendingInvite> invites = this.ctx.pendingInvites().get(playerUuid);
+        if (invites == null || hiveId == null) {
+            return null;
+        }
+        HiveMindContexts.PendingInvite invite = invites.get(hiveId);
+        if (invite == null) {
+            return null;
+        }
+        MinecraftServer server = this.ctx.server();
+        if (!isInviteValid(server, server.getScoreboard(), this.ctx.data(), invite, nowTick)) {
+            return null;
+        }
+        return invite;
+    }
+
+    private boolean isInviteValid(
+        MinecraftServer server,
+        ServerScoreboard scoreboard,
+        HiveMindData data,
+        HiveMindContexts.PendingInvite invite,
+        long nowTick
+    ) {
+        if (invite.isExpired(nowTick)) {
+            return false;
+        }
+        String hiveId = invite.hiveId();
+        if (hiveId == null || !hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
+            return false;
+        }
+        String teamName = hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
+        if (scoreboard.getPlayerTeam(teamName) == null) {
+            return false;
+        }
+        HiveMind hive = data.getIfPresent(hiveId);
+        if (hive == null || hive.isOrphaned()) {
+            return false;
+        }
+        if (hive.isLeader(invite.issuerUuid())) {
+            return true;
+        }
+        if (invite.issuedByAdmin()) {
+            ServerPlayer issuer = server.getPlayerList().getPlayer(invite.issuerUuid());
+            return issuer != null && HiveMindCommand.canUseCommands(issuer);
+        }
+        return false;
     }
 
     private void clearPendingInvite(UUID playerUuid, String hiveId) {
-        Set<String> invites = this.ctx.pendingInvites().get(playerUuid);
+        Map<String, HiveMindContexts.PendingInvite> invites = this.ctx.pendingInvites().get(playerUuid);
         if (invites != null) {
             invites.remove(hiveId);
             if (invites.isEmpty()) {
                 this.ctx.pendingInvites().remove(playerUuid);
+            }
+        }
+    }
+
+    private void pruneInvitesForHive(String hiveId) {
+        Iterator<Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>>> it =
+            this.ctx.pendingInvites().entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>> entry = it.next();
+            if (entry.getValue().remove(hiveId) != null) {
+                this.pendingStateSyncPlayers.add(entry.getKey());
+            }
+            if (entry.getValue().isEmpty()) {
+                it.remove();
+            }
+        }
+    }
+
+    private void pruneInvalidInvitesForHive(String hiveId, HiveMind hive, long nowTick) {
+        MinecraftServer server = this.ctx.server();
+        Iterator<Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>>> it =
+            this.ctx.pendingInvites().entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>> entry = it.next();
+            HiveMindContexts.PendingInvite invite = entry.getValue().get(hiveId);
+            if (invite != null && !isInviteValid(server, server.getScoreboard(), this.ctx.data(), invite, nowTick)) {
+                entry.getValue().remove(hiveId);
+                this.pendingStateSyncPlayers.add(entry.getKey());
+                if (entry.getValue().isEmpty()) {
+                    it.remove();
+                }
+            }
+        }
+    }
+
+    private void pruneExpiredAndInvalidInvites(long nowTick) {
+        MinecraftServer server = this.ctx.server();
+        ServerScoreboard scoreboard = server.getScoreboard();
+        HiveMindData data = this.ctx.data();
+        Iterator<Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>>> outer =
+            this.ctx.pendingInvites().entrySet().iterator();
+        while (outer.hasNext()) {
+            Map.Entry<UUID, Map<String, HiveMindContexts.PendingInvite>> entry = outer.next();
+            boolean changed = entry.getValue().values().removeIf(
+                invite -> !isInviteValid(server, scoreboard, data, invite, nowTick)
+            );
+            if (changed) {
+                this.pendingStateSyncPlayers.add(entry.getKey());
+            }
+            if (entry.getValue().isEmpty()) {
+                outer.remove();
             }
         }
     }
@@ -980,6 +1310,54 @@ public final class HiveManagementService {
 
         void clear() {
             this.attempts.clear();
+        }
+    }
+
+    /**
+     * Per-actor burst rate limiter and per-(hive, target) resend cooldown for Hive invitations.
+     * Prevents chat spam and invitation flooding from modified clients.
+     */
+    static final class InviteRateLimiter {
+        private record InvitePairKey(UUID actorUuid, String hiveId, UUID targetUuid) {
+        }
+
+        private final Map<UUID, Deque<Long>> recentByActor = new HashMap<>();
+        private final Map<InvitePairKey, Long> lastSentByPair = new HashMap<>();
+
+        boolean canSendInvite(UUID actorUuid, String hiveId, UUID targetUuid, long nowTick) {
+            Long lastPairTick = this.lastSentByPair.get(new InvitePairKey(actorUuid, hiveId, targetUuid));
+            if (lastPairTick != null && nowTick - lastPairTick < INVITE_RESEND_COOLDOWN_TICKS) {
+                return false;
+            }
+            Deque<Long> recent = this.recentByActor.get(actorUuid);
+            if (recent == null) {
+                return true;
+            }
+            pruneActorWindow(recent, nowTick);
+            return recent.size() < MAX_INVITES_PER_WINDOW;
+        }
+
+        void recordInvite(UUID actorUuid, String hiveId, UUID targetUuid, long nowTick) {
+            if (this.lastSentByPair.size() > 1024) {
+                this.lastSentByPair.entrySet().removeIf(
+                    entry -> nowTick - entry.getValue() >= INVITE_RESEND_COOLDOWN_TICKS
+                );
+            }
+            Deque<Long> recent = this.recentByActor.computeIfAbsent(actorUuid, ignored -> new ArrayDeque<>());
+            pruneActorWindow(recent, nowTick);
+            recent.addLast(nowTick);
+            this.lastSentByPair.put(new InvitePairKey(actorUuid, hiveId, targetUuid), nowTick);
+        }
+
+        private static void pruneActorWindow(Deque<Long> recent, long nowTick) {
+            while (!recent.isEmpty() && nowTick - recent.peekFirst() >= INVITE_RATE_WINDOW_TICKS) {
+                recent.removeFirst();
+            }
+        }
+
+        void clear() {
+            this.recentByActor.clear();
+            this.lastSentByPair.clear();
         }
     }
 }

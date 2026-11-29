@@ -408,7 +408,7 @@ public final class HiveMindContexts {
 
         void setTeamMutationDepth(int depth);
 
-        Map<UUID, Set<String>> pendingInvites();
+        Map<UUID, Map<String, PendingInvite>> pendingInvites();
 
         TeamLifecycleService teamLifecycle();
 
@@ -419,6 +419,18 @@ public final class HiveMindContexts {
         EnvironmentSyncService environmentSync();
 
         HiveManagementService hiveManagement();
+    }
+
+    public record PendingInvite(
+        String hiveId,
+        UUID issuerUuid,
+        boolean issuedByAdmin,
+        long createdTick,
+        long expiresAtTick
+    ) {
+        public boolean isExpired(long currentTick) {
+            return currentTick >= this.expiresAtTick;
+        }
     }
 
     public record AmmoReservation(

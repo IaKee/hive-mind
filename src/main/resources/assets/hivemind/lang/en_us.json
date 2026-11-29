@@ -319,5 +319,13 @@
   "hivemind.gui.password.reuse_warning": "Note: do not reuse personal passwords; non-encrypted servers send Hive passwords in plain text.",
   "hivemind.settings.local_scope_notice": "Local defaults: changes here apply to Singleplayer/LAN worlds you host and do not change dedicated servers.",
   "hivemind.settings.local_scope_notice.tooltip": "To edit rules on a dedicated server, join that server as an OP (for 'world') or as a Hive Leader.",
-  "hivemind.options.local_scope_tooltip": "Local defaults for Singleplayer/LAN worlds you host (does not change dedicated servers)."
+  "hivemind.options.local_scope_tooltip": "Local defaults for Singleplayer/LAN worlds you host (does not change dedicated servers).",
+  "hivemind.gui.confirm.leave.title": "Leave '%1$s'?",
+  "hivemind.gui.confirm.leave.message": "You will leave '%1$s' and return to the default 'world' Hive.",
+  "hivemind.gui.confirm.kick.title": "Kick %1$s?",
+  "hivemind.gui.confirm.kick.message": "Remove %1$s from '%2$s' and return them to 'world'?",
+  "hivemind.gui.confirm.promote.title": "Transfer leadership to %1$s?",
+  "hivemind.gui.confirm.promote.message": "%1$s will become the Leader of '%2$s', and you will lose leader controls.",
+  "hivemind.gui.error.invite_already_pending": "%1$s already has an active invitation to '%2$s'.",
+  "hivemind.gui.error.invite_rate_limited": "You are sending invitations too quickly. Wait a moment before inviting again."
 }

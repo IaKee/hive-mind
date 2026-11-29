@@ -2,6 +2,7 @@ package net.iakee.hivemind.client.gui;
 
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -70,6 +71,10 @@ public abstract class HiveMindScreenBase extends Screen {
 
     protected void onHiveStateUpdated() {
         this.rebuildWidgets();
+    }
+
+    protected void confirmAction(Component title, Component message, Runnable onConfirmed) {
+        ClientHiveActions.confirmAction(this.minecraft, this, title, message, onConfirmed);
     }
 
     @Override

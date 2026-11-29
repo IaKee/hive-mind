@@ -94,7 +94,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final ThreadLocal<List<Mob>> activeMobSoundSources = ThreadLocal.withInitial(ArrayList::new);
     private final ThreadLocal<List<Boolean>> itemBreakHandledStack = ThreadLocal.withInitial(ArrayList::new);
     private final Map<UUID, Long> lastCaveSoundGameTimes = new HashMap<>();
-    private final Map<UUID, Set<String>> pendingInvites = new HashMap<>();
+    private final Map<UUID, Map<String, PendingInvite>> pendingInvites = new HashMap<>();
 
     private final TeamLifecycleService teamLifecycleService;
     private final HiveCleanupService hiveCleanupService;
@@ -395,7 +395,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public List<Mob> activeMobSoundSources() { return this.activeMobSoundSources.get(); }
     @Override public List<Boolean> itemBreakHandledStack() { return this.itemBreakHandledStack.get(); }
     @Override public Map<UUID, Long> lastCaveSoundGameTimes() { return this.lastCaveSoundGameTimes; }
-    @Override public Map<UUID, Set<String>> pendingInvites() { return this.pendingInvites; }
+    @Override public Map<UUID, Map<String, PendingInvite>> pendingInvites() { return this.pendingInvites; }
 
     @Override public TeamLifecycleService teamLifecycle() { return this.teamLifecycleService; }
     @Override public HiveCleanupService hiveCleanup() { return this.hiveCleanupService; }

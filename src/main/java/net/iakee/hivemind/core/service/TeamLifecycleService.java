@@ -246,6 +246,7 @@ public final class TeamLifecycleService {
             }
         }
         detachPlayer(player);
+        this.ctx.hiveManagement().onPlayerDisconnected(player.getUUID());
         this.ctx.hiveManagement().syncStateToAll();
     }
 
@@ -549,6 +550,7 @@ public final class TeamLifecycleService {
             hive.markOrphaned(Instant.now().getEpochSecond());
             this.ctx.data().setDirty();
         }
+        this.ctx.hiveManagement().onHiveRemoved(hiveId);
         this.ctx.hiveManagement().syncStateToAll();
     }
 
@@ -778,5 +780,6 @@ public final class TeamLifecycleService {
         }
         this.ctx.inventoryAndAmmo().flushDeferredHeldItemSyncs();
         this.ctx.effectSync().syncTranslucencyIfChanged();
+        this.ctx.hiveManagement().onEndServerTick(gameTime);
     }
 }

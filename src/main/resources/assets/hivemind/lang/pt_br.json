@@ -319,5 +319,13 @@
   "hivemind.gui.password.reuse_warning": "Aviso: não reutilize senhas pessoais; servidores sem criptografia enviam a senha em texto puro.",
   "hivemind.settings.local_scope_notice": "Padrões locais: alterações aqui valem para mundos Singleplayer/LAN que você hospedar e não alteram servidores dedicados.",
   "hivemind.settings.local_scope_notice.tooltip": "Para editar regras em um servidor dedicado, entre nele como OP (para 'world') ou como Líder da Hive.",
-  "hivemind.options.local_scope_tooltip": "Padrões locais para mundos Singleplayer/LAN que você hospedar (não altera servidores dedicados)."
+  "hivemind.options.local_scope_tooltip": "Padrões locais para mundos Singleplayer/LAN que você hospedar (não altera servidores dedicados).",
+  "hivemind.gui.confirm.leave.title": "Sair de '%1$s'?",
+  "hivemind.gui.confirm.leave.message": "Você vai sair de '%1$s' e voltar para a Hive padrão 'world'.",
+  "hivemind.gui.confirm.kick.title": "Expulsar %1$s?",
+  "hivemind.gui.confirm.kick.message": "Remover %1$s de '%2$s' e devolvê-lo(a) para 'world'?",
+  "hivemind.gui.confirm.promote.title": "Transferir liderança para %1$s?",
+  "hivemind.gui.confirm.promote.message": "%1$s se tornará Líder de '%2$s', e você perderá os controles de liderança.",
+  "hivemind.gui.error.invite_already_pending": "%1$s já possui um convite ativo para '%2$s'.",
+  "hivemind.gui.error.invite_rate_limited": "Você está enviando convites rápido demais. Aguarde um momento antes de convidar novamente."
 }

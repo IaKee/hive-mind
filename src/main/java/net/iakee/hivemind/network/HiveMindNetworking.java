@@ -22,6 +22,7 @@ import java.util.function.BiConsumer;
 public final class HiveMindNetworking {
     private static boolean registered = false;
     private static @Nullable BiConsumer<ServerPlayer, CustomPacketPayload> testFeedObserver = null;
+    private static @Nullable BiConsumer<ServerPlayer, HiveMindStateSyncPayload> testStateSyncObserver = null;
 
     private HiveMindNetworking() {
     }
@@ -117,6 +118,9 @@ public final class HiveMindNetworking {
     }
 
     public static void sendHiveState(ServerPlayer player, HiveMindStateSyncPayload payload) {
+        if (testStateSyncObserver != null) {
+            testStateSyncObserver.accept(player, payload);
+        }
         if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindStateSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, payload);
         }
@@ -187,6 +191,10 @@ public final class HiveMindNetworking {
 
     public static void setTestFeedObserver(@Nullable BiConsumer<ServerPlayer, CustomPacketPayload> observer) {
         testFeedObserver = observer;
+    }
+
+    public static void setTestStateSyncObserver(@Nullable BiConsumer<ServerPlayer, HiveMindStateSyncPayload> observer) {
+        testStateSyncObserver = observer;
     }
 
     public static void sendDamageFeed(

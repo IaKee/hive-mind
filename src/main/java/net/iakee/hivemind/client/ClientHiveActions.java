@@ -12,6 +12,7 @@ import net.iakee.hivemind.network.HiveMindJoinHivePayload;
 import net.iakee.hivemind.network.HiveMindUpdateHiveMetaPayload;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
 import net.iakee.hivemind.network.HiveMindUpdateVisitorToastsPayload;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -43,6 +44,14 @@ public final class ClientHiveActions {
         if (minecraft == null) {
             return;
         }
+        if (!ClientHiveState.isSynced()) {
+            if (minecraft.player != null) {
+                minecraft.player.sendSystemMessage(
+                    Component.translatable("hivemind.settings.server_unsynced_notice").withStyle(ChatFormatting.YELLOW)
+                );
+            }
+            return;
+        }
         minecraft.gui.setScreen(createPrimaryHiveScreen(parent));
     }
 
@@ -59,6 +68,32 @@ public final class ClientHiveActions {
     }
 
     /**
+     * Opens a standardized {@link ConfirmScreen} returning to {@code returnTo} and running
+     * {@code onConfirmed} only when the player confirms.
+     */
+    public static void confirmAction(
+        @Nullable Minecraft minecraft,
+        @Nullable Screen returnTo,
+        Component title,
+        Component message,
+        Runnable onConfirmed
+    ) {
+        if (minecraft == null) {
+            return;
+        }
+        minecraft.gui.setScreen(new ConfirmScreen(
+            confirmed -> {
+                minecraft.gui.setScreen(returnTo);
+                if (confirmed) {
+                    onConfirmed.run();
+                }
+            },
+            title,
+            message
+        ));
+    }
+
+    /**
      * Runs a departure action (leave, create, join or accept another Hive). When the local player is the last
      * member of the current Hive, that departure deletes the Hive's shared state, so a confirmation is shown first.
      * {@code returnTo} is reopened before the action runs, so the action may navigate further.
@@ -68,35 +103,82 @@ public final class ClientHiveActions {
             action.run();
             return;
         }
-        minecraft.gui.setScreen(new ConfirmScreen(
-            confirmed -> {
-                minecraft.gui.setScreen(returnTo);
-                if (confirmed) {
-                    action.run();
-                }
-            },
+        confirmAction(
+            minecraft,
+            returnTo,
             Component.translatable("hivemind.gui.confirm.last_member.title", ClientHiveState.getCurrentHiveDisplayName()),
-            Component.translatable("hivemind.gui.confirm.last_member.message")
-        ));
+            Component.translatable("hivemind.gui.confirm.last_member.message"),
+            action
+        );
+    }
+
+    /**
+     * Confirms leaving the active Hive, showing the destructive last-member warning when applicable.
+     */
+    public static void confirmLeave(@Nullable Minecraft minecraft, @Nullable Screen returnTo) {
+        if (ClientHiveState.isDepartureDeletingHive()) {
+            runDeparture(minecraft, returnTo, ClientHiveActions::leaveHive);
+            return;
+        }
+        String displayName = ClientHiveState.getCurrentHiveDisplayName();
+        confirmAction(
+            minecraft,
+            returnTo,
+            Component.translatable("hivemind.gui.confirm.leave.title", displayName),
+            Component.translatable("hivemind.gui.confirm.leave.message", displayName),
+            ClientHiveActions::leaveHive
+        );
+    }
+
+    /**
+     * Confirms kicking a member back to the default 'world' Hive.
+     */
+    public static void confirmKick(
+        @Nullable Minecraft minecraft,
+        @Nullable Screen returnTo,
+        UUID memberUuid,
+        String memberName,
+        String hiveDisplayName
+    ) {
+        confirmAction(
+            minecraft,
+            returnTo,
+            Component.translatable("hivemind.gui.confirm.kick.title", memberName),
+            Component.translatable("hivemind.gui.confirm.kick.message", memberName, hiveDisplayName),
+            () -> kickMember(memberUuid)
+        );
+    }
+
+    /**
+     * Confirms transferring irreversible Hive leadership to another member.
+     */
+    public static void confirmPromote(
+        @Nullable Minecraft minecraft,
+        @Nullable Screen returnTo,
+        UUID memberUuid,
+        String memberName,
+        String hiveDisplayName
+    ) {
+        confirmAction(
+            minecraft,
+            returnTo,
+            Component.translatable("hivemind.gui.confirm.promote.title", memberName),
+            Component.translatable("hivemind.gui.confirm.promote.message", memberName, hiveDisplayName),
+            () -> promoteLeader(memberUuid)
+        );
     }
 
     /**
      * Asks for confirmation before disbanding, since it deletes the Hive's shared state for every member.
      */
     public static void confirmDisband(@Nullable Minecraft minecraft, @Nullable Screen returnTo, String hiveId, String displayName) {
-        if (minecraft == null) {
-            return;
-        }
-        minecraft.gui.setScreen(new ConfirmScreen(
-            confirmed -> {
-                minecraft.gui.setScreen(returnTo);
-                if (confirmed) {
-                    disbandHive(hiveId);
-                }
-            },
+        confirmAction(
+            minecraft,
+            returnTo,
             Component.translatable("hivemind.gui.confirm.disband.title", displayName),
-            Component.translatable("hivemind.gui.confirm.disband.message")
-        ));
+            Component.translatable("hivemind.gui.confirm.disband.message"),
+            () -> disbandHive(hiveId)
+        );
     }
 
     public static void createHive(String name, HivePrivacyMode privacyMode, String password) {

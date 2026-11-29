@@ -29,6 +29,11 @@ import java.util.List;
 @Environment(EnvType.CLIENT)
 public final class HiveMindGroupListScreen extends HiveMindScreenBase {
     private GroupList listWidget;
+    private boolean lastCanViewActive;
+    private boolean lastCanLeave;
+    private double savedScrollAmount = 0.0D;
+    private @Nullable String pendingTargetHiveId = null;
+    private boolean pendingFromInvite = false;
 
     public HiveMindGroupListScreen(@Nullable Screen parent) {
         super(Component.translatable("hivemind.gui.groups.title"), parent);
@@ -41,6 +46,11 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
 
     @Override
     protected void init() {
+        if (this.listWidget != null) {
+            this.savedScrollAmount = this.listWidget.scrollAmount();
+        }
+        this.pendingTargetHiveId = null;
+        this.pendingFromInvite = false;
         super.init();
         int listTop = this.panelTop + 38;
         int footerHeight = 52;
@@ -50,12 +60,14 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
         this.listWidget = new GroupList(this.minecraft, innerWidth, listHeight, listTop, 36);
         this.listWidget.setX(this.panelLeft + 8);
         populateList();
+        this.listWidget.setScrollAmount(this.savedScrollAmount);
         this.addRenderableWidget(this.listWidget);
 
         int btnY1 = this.panelTop + this.panelHeight - 48;
         int btnY2 = this.panelTop + this.panelHeight - 25;
         int halfW = (innerWidth - 6) / 2;
 
+        this.lastCanLeave = ClientHiveState.canLeaveCurrentHive();
         Button createBtn = Button.builder(
                 Component.translatable("hivemind.gui.create_hive"),
                 btn -> this.minecraft.gui.setScreen(new HiveMindCreateHiveScreen(this, this.parent))
@@ -64,6 +76,7 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
         this.addRenderableWidget(createBtn);
 
         boolean canViewActive = !ClientHiveState.isWorldDefault();
+        this.lastCanViewActive = canViewActive;
         Button secondTopBtn = canViewActive
             ? Button.builder(
                 Component.translatable("hivemind.gui.open_current"),
@@ -96,7 +109,34 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
 
     @Override
     protected void onHiveStateUpdated() {
-        this.rebuildWidgets();
+        if (this.pendingTargetHiveId != null) {
+            String target = this.pendingTargetHiveId;
+            if (target.equals(ClientHiveState.getCurrentHiveId()) && !ClientHiveState.isWorldDefault() && this.minecraft != null) {
+                this.pendingTargetHiveId = null;
+                this.pendingFromInvite = false;
+                this.minecraft.gui.setScreen(new HiveMindActiveGroupScreen(this.parent));
+                return;
+            }
+            boolean clearPending = !ClientHiveState.canLeaveCurrentHive();
+            if (!clearPending && this.pendingFromInvite) {
+                clearPending = ClientHiveState.getPendingInvites().stream().noneMatch(inv -> inv.hiveId().equals(target));
+            } else if (!clearPending) {
+                clearPending = ClientHiveState.getHives().stream().noneMatch(h -> h.hiveId().equals(target));
+            }
+            if (clearPending) {
+                this.pendingTargetHiveId = null;
+                this.pendingFromInvite = false;
+            }
+        }
+        boolean canViewActive = !ClientHiveState.isWorldDefault();
+        boolean canLeave = ClientHiveState.canLeaveCurrentHive();
+        if (canViewActive != this.lastCanViewActive || canLeave != this.lastCanLeave || this.listWidget == null) {
+            this.rebuildWidgets();
+            return;
+        }
+        double prevScroll = this.listWidget.scrollAmount();
+        populateList();
+        this.listWidget.setScrollAmount(prevScroll);
     }
 
     /**
@@ -146,8 +186,9 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
             this.acceptButton = Button.builder(
                 Component.translatable("hivemind.gui.invite.accept"),
                 btn -> ClientHiveActions.runDeparture(HiveMindGroupListScreen.this.minecraft, HiveMindGroupListScreen.this, () -> {
+                    HiveMindGroupListScreen.this.pendingTargetHiveId = this.invite.hiveId();
+                    HiveMindGroupListScreen.this.pendingFromInvite = true;
                     ClientHiveActions.acceptInvite(this.invite.hiveId());
-                    HiveMindGroupListScreen.this.minecraft.gui.setScreen(new HiveMindActiveGroupScreen(HiveMindGroupListScreen.this.parent));
                 })
             ).bounds(0, 0, 52, 20).build();
             lockIfAdminAssigned(this.acceptButton);
@@ -249,12 +290,11 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
             Button joinBtn = Button.builder(
                 Component.translatable("hivemind.gui.join"),
                 btn -> ClientHiveActions.runDeparture(HiveMindGroupListScreen.this.minecraft, HiveMindGroupListScreen.this, () -> {
-                    ClientHiveActions.joinHive(this.hive.hiveId(), "");
                     if (!HiveMindData.DEFAULT_HIVE_ID.equals(this.hive.hiveId())) {
-                        HiveMindGroupListScreen.this.minecraft.gui.setScreen(
-                            new HiveMindActiveGroupScreen(HiveMindGroupListScreen.this.parent)
-                        );
+                        HiveMindGroupListScreen.this.pendingTargetHiveId = this.hive.hiveId();
+                        HiveMindGroupListScreen.this.pendingFromInvite = false;
                     }
+                    ClientHiveActions.joinHive(this.hive.hiveId(), "");
                 })
             ).bounds(0, 0, 68, 20).build();
             lockIfAdminAssigned(joinBtn);

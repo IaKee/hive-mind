@@ -3,23 +3,32 @@ package net.iakee.hivemind;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.iakee.hivemind.client.ClientHiveActions;
+import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientUnderwaterState;
 import net.iakee.hivemind.client.HiveMindSettingsScreen;
+import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
 import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
+import net.iakee.hivemind.client.gui.HiveMindGroupListScreen;
 import net.iakee.hivemind.client.gui.PasswordEditBox;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
+import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.network.DamageIconType;
 import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
+import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.OptionsList;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -325,6 +334,216 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                         throw new AssertionError("Wake-up chat with non-WASD text ('oi') must keep ChatScreen open");
                     }
                     minecraft.gui.setScreen(null);
+
+                    // 7. BL-021.25: opening primary Hive screen without sync must stay closed (no broken empty GUI).
+                    ClientHiveState.reset();
+                    ClientHiveActions.openPrimaryHiveScreen(minecraft, null);
+                    if (minecraft.gui.screen() != null) {
+                        throw new AssertionError("Pressing H without server sync must NOT open Hive screens");
+                    }
+                });
+
+                // 8. BL-021.27 / .15 / .13: unmanaged team Leave button is disabled; managed team Leave/Kick/Promote
+                // require ConfirmScreen and MemberList scroll survives state sync updates.
+                java.util.UUID selfUuid = context.computeOnClient(mc -> mc.player.getUUID());
+                java.util.UUID peerUuid = java.util.UUID.randomUUID();
+                List<HiveMindStateSyncPayload.MemberSummary> manyMembers = new ArrayList<>();
+                manyMembers.add(new HiveMindStateSyncPayload.MemberSummary(selfUuid, "SelfLead", true, true));
+                manyMembers.add(new HiveMindStateSyncPayload.MemberSummary(peerUuid, "PeerAlly", true, false));
+                for (int i = 0; i < 12; i++) {
+                    manyMembers.add(new HiveMindStateSyncPayload.MemberSummary(java.util.UUID.randomUUID(), "Member" + i, false, false));
+                }
+
+                context.runOnClient(minecraft -> {
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        HiveMindData.TEAM_HIVE_PREFIX + "AdminLocked",
+                        "AdminLocked",
+                        false,
+                        null,
+                        "",
+                        HivePrivacyMode.OPEN,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        HiveSettings.defaults(),
+                        manyMembers,
+                        List.of(),
+                        List.of(),
+                        List.of()
+                    ));
+                    ClientHiveActions.openPrimaryHiveScreen(minecraft, null);
+                    if (!(minecraft.gui.screen() instanceof HiveMindActiveGroupScreen activeLockedScreen)) {
+                        throw new AssertionError("Synced custom Hive must open HiveMindActiveGroupScreen");
+                    }
+                    Button lockedLeaveBtn = findButtonByText(activeLockedScreen, "hivemind.gui.leave_hive");
+                    if (lockedLeaveBtn.active) {
+                        throw new AssertionError("Leave button must be disabled on admin-assigned unmanaged team (BL-021.27)");
+                    }
+                });
+
+                HiveMindStateSyncPayload managedLeaderPayload = new HiveMindStateSyncPayload(
+                    HiveMindData.TEAM_HIVE_PREFIX + "ManagedAlpha",
+                    "ManagedAlpha",
+                    false,
+                    selfUuid,
+                    "SelfLead",
+                    HivePrivacyMode.OPEN,
+                    false,
+                    false,
+                    true,
+                    true,
+                    true,
+                    false,
+                    true,
+                    HiveSettings.defaults(),
+                    manyMembers,
+                    List.of(),
+                    List.of(),
+                    List.of()
+                );
+                context.runOnClient(minecraft -> {
+                    ClientHiveState.update(managedLeaderPayload);
+                    minecraft.gui.setScreen(new HiveMindActiveGroupScreen(null));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+
+                double[] expectedMemberScroll = new double[1];
+                ContainerObjectSelectionList<?>[] memberListRef = new ContainerObjectSelectionList<?>[1];
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen screen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    ContainerObjectSelectionList<?> memberList = findSelectionList(screen);
+                    memberList.setScrollAmount(24.0D);
+                    expectedMemberScroll[0] = memberList.scrollAmount();
+                    memberListRef[0] = memberList;
+                    if (expectedMemberScroll[0] <= 0.0D) {
+                        throw new AssertionError("Expected scrollable MemberList for 14 members");
+                    }
+                    ClientHiveState.update(managedLeaderPayload);
+                });
+                context.waitTicks(1);
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen screen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    ContainerObjectSelectionList<?> memberList = findSelectionList(screen);
+                    if (memberList != memberListRef[0]
+                        || Math.abs(memberList.scrollAmount() - expectedMemberScroll[0]) > 0.01D) {
+                        throw new AssertionError("MemberList scroll/widget must be preserved across state sync updates");
+                    }
+
+                    // Verify ConfirmScreen for Leave, Promote, and Kick (BL-021.15).
+                    findButtonByText(screen, "hivemind.gui.leave_hive").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen)) {
+                        throw new AssertionError("Leave Hive must open a ConfirmScreen (BL-021.15)");
+                    }
+                    findButtonByAnyText(minecraft.gui.screen(), "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+
+                    ContainerObjectSelectionList<?> currentList = findSelectionList((HiveMindActiveGroupScreen) minecraft.gui.screen());
+                    findRowButtonByText(currentList, "hivemind.gui.promote_short").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen)) {
+                        throw new AssertionError("Promote Leader must open a ConfirmScreen (BL-021.15)");
+                    }
+                    findButtonByAnyText(minecraft.gui.screen(), "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+
+                    currentList = findSelectionList((HiveMindActiveGroupScreen) minecraft.gui.screen());
+                    findRowButtonByText(currentList, "hivemind.gui.kick_short").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen)) {
+                        throw new AssertionError("Kick Member must open a ConfirmScreen (BL-021.15)");
+                    }
+                    findButtonByAnyText(minecraft.gui.screen(), "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+                });
+
+                // 9. BL-021.26 / .13: GroupListScreen preserves scroll across syncs and waits for server
+                // confirmation before navigating to ActiveGroupScreen when accepting an invite.
+                String betaId = HiveMindData.TEAM_HIVE_PREFIX + "Beta";
+                List<HiveMindStateSyncPayload.HiveSummary> manyHives = new ArrayList<>();
+                manyHives.add(new HiveMindStateSyncPayload.HiveSummary(
+                    HiveMindData.DEFAULT_HIVE_ID, "world", HivePrivacyMode.OPEN, "", 1, 1, false, true
+                ));
+                for (int i = 0; i < 10; i++) {
+                    manyHives.add(new HiveMindStateSyncPayload.HiveSummary(
+                        HiveMindData.TEAM_HIVE_PREFIX + "Hive" + i, "Hive" + i, HivePrivacyMode.OPEN, "Lead" + i, 1, 1, false, false
+                    ));
+                }
+                HiveMindStateSyncPayload worldWithInvite = new HiveMindStateSyncPayload(
+                    HiveMindData.DEFAULT_HIVE_ID,
+                    "world",
+                    true,
+                    null,
+                    "",
+                    HivePrivacyMode.OPEN,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    false,
+                    true,
+                    HiveSettings.defaults(),
+                    List.of(),
+                    manyHives,
+                    List.of(new HiveMindStateSyncPayload.InviteSummary(betaId, "Beta", "BetaLead")),
+                    List.of()
+                );
+                context.runOnClient(minecraft -> {
+                    ClientHiveState.update(worldWithInvite);
+                    minecraft.gui.setScreen(new HiveMindGroupListScreen(null));
+                });
+                context.waitForScreen(HiveMindGroupListScreen.class);
+
+                double[] expectedGroupScroll = new double[1];
+                ContainerObjectSelectionList<?>[] groupListRef = new ContainerObjectSelectionList<?>[1];
+                context.runOnClient(minecraft -> {
+                    HiveMindGroupListScreen groupListScreen = (HiveMindGroupListScreen) minecraft.gui.screen();
+                    ContainerObjectSelectionList<?> groupList = findSelectionList(groupListScreen);
+                    groupList.setScrollAmount(20.0D);
+                    expectedGroupScroll[0] = groupList.scrollAmount();
+                    groupListRef[0] = groupList;
+                    ClientHiveState.update(worldWithInvite);
+                });
+                context.waitTicks(1);
+                context.runOnClient(minecraft -> {
+                    HiveMindGroupListScreen groupListScreen = (HiveMindGroupListScreen) minecraft.gui.screen();
+                    ContainerObjectSelectionList<?> groupList = findSelectionList(groupListScreen);
+                    if (groupList != groupListRef[0]
+                        || Math.abs(groupList.scrollAmount() - expectedGroupScroll[0]) > 0.01D) {
+                        throw new AssertionError("GroupList scroll/widget must be preserved across state sync updates");
+                    }
+
+                    // Clicking Accept Invite must NOT switch screens until server confirms new Hive!
+                    Button acceptBtn = findRowButtonByText(groupList, "hivemind.gui.invite.accept");
+                    acceptBtn.onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof HiveMindGroupListScreen)) {
+                        throw new AssertionError("Accept Invite must wait for server confirmation before switching screens (BL-021.26)");
+                    }
+
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        betaId,
+                        "Beta",
+                        false,
+                        peerUuid,
+                        "BetaLead",
+                        HivePrivacyMode.INVITE_ONLY,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        true,
+                        HiveSettings.defaults(),
+                        List.of(new HiveMindStateSyncPayload.MemberSummary(peerUuid, "BetaLead", true, true)),
+                        manyHives,
+                        List.of(),
+                        List.of()
+                    ));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+                context.runOnClient(minecraft -> {
+                    ClientHiveState.reset();
+                    minecraft.gui.setScreen(null);
                 });
             }
         } finally {
@@ -407,5 +626,50 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
 
     private static void pressButton(CycleButton<?> button) {
         button.onPress(new KeyEvent(0, 0, 0));
+    }
+
+    private static ContainerObjectSelectionList<?> findSelectionList(Screen screen) {
+        for (var child : screen.children()) {
+            if (child instanceof ContainerObjectSelectionList<?> list) {
+                return list;
+            }
+        }
+        throw new AssertionError("ContainerObjectSelectionList not found in " + screen.getClass().getSimpleName());
+    }
+
+    private static Button findButtonByText(Screen screen, String translationKey) {
+        String label = Component.translatable(translationKey).getString();
+        for (var child : screen.children()) {
+            if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                return button;
+            }
+        }
+        throw new AssertionError("Button not found in " + screen.getClass().getSimpleName() + ": " + translationKey);
+    }
+
+    private static Button findButtonByAnyText(Screen screen, String... translationKeys) {
+        for (String key : translationKeys) {
+            String label = Component.translatable(key).getString();
+            for (var child : screen.children()) {
+                if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                    return button;
+                }
+            }
+        }
+        throw new AssertionError("Button not found in " + screen.getClass().getSimpleName() + " for keys: " + List.of(translationKeys));
+    }
+
+    private static Button findRowButtonByText(ContainerObjectSelectionList<?> list, String translationKey) {
+        String label = Component.translatable(translationKey).getString();
+        for (Object obj : list.children()) {
+            if (obj instanceof ContainerEventHandler entry) {
+                for (var child : entry.children()) {
+                    if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                        return button;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("Row button not found: " + translationKey);
     }
 }

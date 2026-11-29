@@ -116,7 +116,7 @@ public final class HiveMindManager {
         HiveMindCoordinator coordinator = coordinatorForEntity(player);
         if (coordinator != null) {
             HiveMindNetworking.syncToPlayer(player, effectiveSettingsForPlayer(player));
-            coordinator.hiveManagement().syncStateToPlayer(player);
+            coordinator.hiveManagement().syncStateOnJoin(player);
         }
     }
 

@@ -136,7 +136,9 @@ public final class HiveMindManageHiveScreen extends HiveMindScreenBase {
             this.minecraft.gui.setScreen(new HiveMindGroupListScreen(this.rootParent));
             return;
         }
-        this.rebuildWidgets();
+        if (!ClientHiveState.canManageCurrentCustomHive(this.minecraft)) {
+            this.onClose();
+        }
     }
 
     @Override

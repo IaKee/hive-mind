@@ -77,6 +77,21 @@ public final class HiveMindInviteScreen extends HiveMindScreenBase {
         }
     }
 
+    @Override
+    protected void onHiveStateUpdated() {
+        if (!ClientHiveState.canManageCurrentCustomHive(this.minecraft) && this.minecraft != null) {
+            this.minecraft.gui.setScreen(new HiveMindGroupListScreen(this.parent));
+            return;
+        }
+        if (this.listWidget == null) {
+            this.rebuildWidgets();
+            return;
+        }
+        double prevScroll = this.listWidget.scrollAmount();
+        populatePlayers();
+        this.listWidget.setScrollAmount(prevScroll);
+    }
+
     private static final class PlayerList extends ContainerObjectSelectionList<PlayerEntry> {
         private PlayerList(Minecraft minecraft, int width, int height, int y, int itemHeight) {
             super(minecraft, width, height, y, itemHeight);

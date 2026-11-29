@@ -81,4 +81,34 @@ class ClientHiveStateTest {
         assertTrue(ClientHiveState.isCurrentHiveLeader());
         assertTrue(ClientHiveState.canManageCurrentCustomHive(null));
     }
+
+    @Test
+    void unsyncedInitialStateAndAdminAssignedLeaveLockAreReported() {
+        assertFalse(ClientHiveState.isSynced());
+
+        UUID aliceUuid = UUID.randomUUID();
+        HiveMindStateSyncPayload unmanaged = new HiveMindStateSyncPayload(
+            HiveMindData.TEAM_HIVE_PREFIX + "AdminTeam",
+            "AdminTeam",
+            false,
+            null,
+            "",
+            HivePrivacyMode.OPEN,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            HiveSettings.defaults(),
+            List.of(new HiveMindStateSyncPayload.MemberSummary(aliceUuid, "Alice", true, false)),
+            List.of(),
+            List.of(),
+            List.of()
+        );
+        ClientHiveState.update(unmanaged);
+        assertTrue(ClientHiveState.isSynced());
+        assertFalse(ClientHiveState.canLeaveCurrentHive());
+    }
 }

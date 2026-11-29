@@ -9,9 +9,12 @@ import net.iakee.hivemind.core.HiveMindCoordinator;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.core.HiveMindManager;
+import net.iakee.hivemind.core.service.HiveManagementService;
+import net.iakee.hivemind.core.service.HiveMindContexts;
 import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
 import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
+import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -421,6 +424,249 @@ public final class HiveManagementGameTests {
             HiveMindConfig.applyHiveSettings(prevSettings);
             HiveMindConfig.setVisitorTutorialToasts(prevToasts);
             HiveMindManager.onConfigChanged(server);
+        }
+    }
+
+    /**
+     * BL-021.11 / .13 / .28: member ordering places the leader first even when offline,
+     * multiple state mutations in the same tick coalesce into a single sync per affected player,
+     * custom-hive settings updates do not fan out to outsiders, and buildInviteList is read-only.
+     */
+    @GameTest
+    public void memberOrderingCoalescedTickSyncAndReadOnlyInviteBuildWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer leader = spawnTestPlayer(server, level, "OrderLead");
+        ServerPlayer member = spawnTestPlayer(server, level, "OrderAlpha");
+        ServerPlayer outsider = spawnTestPlayer(server, level, "OrderWorld");
+        String hiveId = HiveMindData.TEAM_HIVE_PREFIX + "OrderHive";
+        List<ServerPlayer> syncRecipients = new ArrayList<>();
+
+        try {
+            HiveMindManager.handleCreateHive(leader, "OrderHive", HivePrivacyMode.OPEN, "");
+            HiveMindManager.handleJoinHive(member, hiveId, "");
+            HiveMindManager.onEndServerTick(server);
+
+            // BL-021.11: verify leader first (even when offline), online before offline.
+            HiveMind hive = HiveMindData.get(server).getIfPresent(hiveId);
+            helper.assertTrue(hive != null, "OrderHive must exist");
+            UUID offlineMemberUuid = UUID.randomUUID();
+            hive.recordKnownMember(offlineMemberUuid, "AardvarkOffline");
+
+            UUID leaderUuid = leader.getUUID();
+            server.getPlayerList().remove(leader);
+            leader = null;
+
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+            HiveMindStateSyncPayload memberPayload = coordinator.hiveManagement().buildStateSyncPayload(member);
+            helper.assertTrue(
+                List.of("OrderLead", "OrderAlpha", "AardvarkOffline").equals(
+                    memberPayload.currentMembers().stream().map(HiveMindStateSyncPayload.MemberSummary::name).toList()
+                ),
+                "Leader must come first even when offline, followed by online members then offline members"
+            );
+
+            leader = spawnTestPlayerWithUuid(server, level, leaderUuid, "OrderLead");
+            HiveMindManager.onEndServerTick(server);
+
+            // BL-021.13: coalesce multiple mutations in a single tick into at most 1 payload per player.
+            HiveMindNetworking.setTestStateSyncObserver((recipient, payload) -> syncRecipients.add(recipient));
+            HiveMindManager.handleUpdateHiveMeta(leader, hiveId, HivePrivacyMode.PASSWORD, true, "pass123");
+            HiveMindManager.handleUpdateSettings(
+                leader,
+                HiveMindUpdateSettingsPayload.booleanDelta(hiveId, HiveMindConfig.KEY_SYNC_EFFECTS, false)
+            );
+            coordinator.hiveManagement().syncStateToAll();
+            helper.assertTrue(syncRecipients.isEmpty(), "Syncs must coalesce until end-of-tick flush");
+
+            HiveMindManager.onEndServerTick(server);
+            long leaderPackets = syncRecipients.stream().filter(p -> p.getUUID().equals(leaderUuid)).count();
+            long memberPackets = syncRecipients.stream().filter(p -> p.getUUID().equals(member.getUUID())).count();
+            helper.assertTrue(leaderPackets == 1L && memberPackets == 1L,
+                "Multiple mutations in one tick must coalesce into 1 sync packet per affected player");
+
+            // Custom-hive settings delta (when already customSettings=true) must not sync unrelated world players.
+            syncRecipients.clear();
+            HiveMindManager.handleUpdateSettings(
+                leader,
+                HiveMindUpdateSettingsPayload.booleanDelta(hiveId, HiveMindConfig.KEY_SYNC_HOTBAR, false)
+            );
+            HiveMindManager.onEndServerTick(server);
+            boolean outsiderReceived = syncRecipients.stream().anyMatch(p -> p.getUUID().equals(outsider.getUUID()));
+            helper.assertFalse(outsiderReceived, "Custom-hive settings update must not fan out to outsiders");
+
+            // BL-021.28: buildStateSyncPayload must not mutate pendingInvites even when a team was removed,
+            // and disbanding/team removal must leave no empty inner maps.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, outsider.getUUID(), "")
+            );
+            PlayerTeam orderTeam = server.getScoreboard().getPlayerTeam("OrderHive");
+            helper.assertTrue(orderTeam != null, "OrderHive scoreboard team must exist");
+            // Remove via scoreboard directly? No, test read-only buildInviteList with a synthetic stale entry first:
+            long nowTick = server.overworld().getGameTime();
+            coordinator.pendingInvites()
+                .computeIfAbsent(outsider.getUUID(), ignored -> new java.util.LinkedHashMap<>())
+                .put(HiveMindData.TEAM_HIVE_PREFIX + "GhostMissingTeam", new HiveMindContexts.PendingInvite(
+                    HiveMindData.TEAM_HIVE_PREFIX + "GhostMissingTeam",
+                    leaderUuid,
+                    false,
+                    nowTick,
+                    nowTick + 1000L
+                ));
+            HiveMindStateSyncPayload outsiderPayload = coordinator.hiveManagement().buildStateSyncPayload(outsider);
+            helper.assertTrue(
+                outsiderPayload.pendingInvites().stream().noneMatch(i -> i.hiveId().endsWith("GhostMissingTeam")),
+                "Missing team invite must be filtered from payload"
+            );
+            helper.assertTrue(
+                coordinator.pendingInvites().get(outsider.getUUID()).containsKey(HiveMindData.TEAM_HIVE_PREFIX + "GhostMissingTeam"),
+                "buildInviteList must remain read-only and not mutate pendingInvites"
+            );
+
+            // Disband cleans up invites and removes empty map entries.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.DISBAND, null, hiveId)
+            );
+            HiveMindManager.onEndServerTick(server);
+            helper.assertFalse(
+                coordinator.pendingInvites().containsKey(outsider.getUUID())
+                    && coordinator.pendingInvites().get(outsider.getUUID()).containsKey(hiveId),
+                "Disbanding hive must remove its pending invites"
+            );
+
+            helper.succeed();
+        } finally {
+            HiveMindNetworking.setTestStateSyncObserver(null);
+            cleanupPlayers(server, leader, member, outsider);
+            var team = server.getScoreboard().getPlayerTeam("OrderHive");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(hiveId);
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            if (coordinator != null) {
+                coordinator.pendingInvites().clear();
+            }
+        }
+    }
+
+    /**
+     * BL-021.18: invitations expire after TTL, enforce resend/rate limits, and become invalid when the
+     * issuer loses Hive leadership.
+     */
+    @GameTest
+    public void invitesExpireRespectLimitsAndInvalidateOnLeaderChange(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer leader = spawnTestPlayer(server, level, "InvLead");
+        ServerPlayer successor = spawnTestPlayer(server, level, "InvSucc");
+        ServerPlayer guest = spawnTestPlayer(server, level, "InvGuest");
+        String hiveId = HiveMindData.TEAM_HIVE_PREFIX + "InviteHive";
+
+        try {
+            HiveMindManager.handleCreateHive(leader, "InviteHive", HivePrivacyMode.OPEN, "");
+            HiveMindManager.handleJoinHive(successor, hiveId, "");
+            helper.assertTrue(hiveId.equals(HiveMindManager.getHiveId(successor)), "Successor must join InviteHive");
+            HiveMindManager.handleUpdateHiveMeta(leader, hiveId, HivePrivacyMode.INVITE_ONLY, false, "");
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+
+            // 1. Leader invites guest; duplicate invite while active is rejected without refreshing/resetting.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, guest.getUUID(), "")
+            );
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().size() == 1,
+                "Guest must see 1 valid pending invite"
+            );
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, guest.getUUID(), "")
+            );
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().size() == 1,
+                "Duplicate invite must not create extra entries"
+            );
+
+            // 2. Leader transfers leadership to successor -> old leader's invite is invalidated immediately.
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.PROMOTE_LEADER, successor.getUUID(), "")
+            );
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().isEmpty(),
+                "Invite issued by former leader must become invalid after leadership transfer"
+            );
+            HiveMindManager.handleHiveAction(
+                guest,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.ACCEPT_INVITE, null, hiveId)
+            );
+            helper.assertTrue(
+                HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(guest)),
+                "Guest must not accept an invite whose issuer lost leadership"
+            );
+
+            // 3. New leader invites guest -> valid; guest declines -> immediate resend is blocked by cooldown.
+            HiveMindManager.handleHiveAction(
+                successor,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, guest.getUUID(), "")
+            );
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().size() == 1,
+                "New leader must be able to invite guest"
+            );
+            HiveMindManager.handleHiveAction(
+                guest,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.DECLINE_INVITE, null, hiveId)
+            );
+            HiveMindManager.handleHiveAction(
+                successor,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.INVITE_PLAYER, guest.getUUID(), "")
+            );
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().isEmpty(),
+                "Immediate resend after decline must be blocked by invite cooldown"
+            );
+
+            // 4. Invite expiration: seed an invite at current tick + 1 and advance onEndServerTick past TTL.
+            long nowTick = server.overworld().getGameTime();
+            coordinator.pendingInvites()
+                .computeIfAbsent(guest.getUUID(), ignored -> new java.util.LinkedHashMap<>())
+                .put(hiveId, new HiveMindContexts.PendingInvite(hiveId, successor.getUUID(), false, nowTick, nowTick + 2L));
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(guest).pendingInvites().size() == 1,
+                "Unexpired invite must be visible"
+            );
+            coordinator.hiveManagement().onEndServerTick(nowTick + 2L);
+            helper.assertFalse(
+                coordinator.pendingInvites().containsKey(guest.getUUID()),
+                "Expired invite must be pruned at end of tick and empty map removed"
+            );
+            HiveMindManager.handleHiveAction(
+                guest,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.ACCEPT_INVITE, null, hiveId)
+            );
+            helper.assertTrue(
+                HiveMindData.DEFAULT_HIVE_ID.equals(HiveMindManager.getHiveId(guest)),
+                "Guest must not accept an expired invite"
+            );
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, leader, successor, guest);
+            var team = server.getScoreboard().getPlayerTeam("InviteHive");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(hiveId);
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            if (coordinator != null) {
+                coordinator.pendingInvites().clear();
+            }
         }
     }
 }
