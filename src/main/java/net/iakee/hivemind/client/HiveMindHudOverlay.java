@@ -302,7 +302,8 @@ public final class HiveMindHudOverlay {
         return !mc.gui.hud.isHidden()
             && mc.level != null
             && mc.player != null
-            && mc.getCameraEntity() instanceof Player;
+            && mc.getCameraEntity() instanceof Player
+            && !(ClientHiveState.isSynced() && !ClientHiveState.isInHive());
     }
 
     private static int resolveBaseBottomY(Minecraft mc, GuiGraphicsExtractor graphics, Identifier heightId) {

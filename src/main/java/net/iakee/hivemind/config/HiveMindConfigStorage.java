@@ -33,9 +33,30 @@ public final class HiveMindConfigStorage {
     public record ParsedConfig(
         HiveSettings settings,
         boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
         boolean invalidAffinityResetPending,
         boolean resaveNeeded
     ) {
+        public ParsedConfig(
+            HiveSettings settings,
+            boolean visitorTutorialToasts,
+            boolean invalidAffinityResetPending,
+            boolean resaveNeeded
+        ) {
+            this(
+                settings,
+                visitorTutorialToasts,
+                HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
+                DefaultHiveJoinMode.EVERYONE,
+                "",
+                false,
+                invalidAffinityResetPending,
+                resaveNeeded
+            );
+        }
     }
 
     public record SaveResult(boolean success, @Nullable String errorMessage) {
@@ -118,6 +139,10 @@ public final class HiveMindConfigStorage {
         boolean syncEffects = parseBoolean(props, HiveMindConfig.KEY_SYNC_EFFECTS, true);
         boolean syncAdvancements = parseBoolean(props, HiveMindConfig.KEY_SYNC_ADVANCEMENTS, true);
         boolean syncHotbar = parseBoolean(props, HiveMindConfig.KEY_SYNC_HOTBAR, true);
+        String rawSyncedSlots = props.getProperty(HiveMindConfig.KEY_SYNCED_INVENTORY_SLOTS);
+        long syncedInventorySlotsMask = rawSyncedSlots != null
+            ? HiveSettings.parseSlotMask(rawSyncedSlots)
+            : (syncHotbar ? HiveMindConfig.ALL_INVENTORY_SLOTS_MASK : HiveMindConfig.MAIN_INVENTORY_SLOT_MASK);
         boolean syncHelmet = parseBoolean(props, HiveMindConfig.KEY_SYNC_HELMET, true);
         boolean syncChestplate = parseBoolean(props, HiveMindConfig.KEY_SYNC_CHESTPLATE, true);
         boolean syncLeggings = parseBoolean(props, HiveMindConfig.KEY_SYNC_LEGGINGS, true);
@@ -125,7 +150,20 @@ public final class HiveMindConfigStorage {
         boolean syncMainHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_MAIN_HAND, false);
         boolean syncOffHand = parseBoolean(props, HiveMindConfig.KEY_SYNC_OFF_HAND, false);
         boolean sharedStorage = parseBoolean(props, HiveMindConfig.KEY_SHARED_STORAGE, false);
+        HiveInvitePermission invitePermission = HiveInvitePermission.parseConfigValue(
+            props.getProperty(HiveMindConfig.KEY_INVITE_PERMISSION)
+        );
         boolean visitorTutorialToasts = parseBoolean(props, HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, true);
+        String defaultHiveName = HiveMindConfig.sanitizeDefaultHiveName(
+            props.getProperty(HiveMindConfig.KEY_DEFAULT_HIVE_NAME)
+        );
+        DefaultHiveJoinMode defaultHiveJoinMode = DefaultHiveJoinMode.parseConfigValue(
+            props.getProperty(HiveMindConfig.KEY_DEFAULT_HIVE_JOIN_MODE)
+        );
+        String defaultHiveMembers = HiveMindConfig.sanitizeDefaultHiveMembers(
+            props.getProperty(HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS)
+        );
+        boolean allowNoHive = parseBoolean(props, HiveMindConfig.KEY_ALLOW_NO_HIVE, false);
 
         HiveSettings settings = new HiveSettings(
             sharedKnockback,
@@ -149,20 +187,49 @@ public final class HiveMindConfigStorage {
             affinity,
             syncEffects,
             syncAdvancements,
-            syncHotbar,
+            (syncedInventorySlotsMask & HiveMindConfig.HOTBAR_SLOT_MASK) != 0L,
             syncHelmet,
             syncChestplate,
             syncLeggings,
             syncBoots,
             syncMainHand,
             syncOffHand,
-            sharedStorage
+            sharedStorage,
+            invitePermission,
+            syncedInventorySlotsMask
         ).sanitized();
 
-        return new ParsedConfig(settings, visitorTutorialToasts, invalidAffinityResetPending, resaveNeeded);
+        return new ParsedConfig(
+            settings,
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            invalidAffinityResetPending,
+            resaveNeeded
+        );
     }
 
     public static Properties toProperties(HiveSettings settings, boolean visitorTutorialToasts) {
+        return toProperties(
+            settings,
+            visitorTutorialToasts,
+            HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
+            DefaultHiveJoinMode.EVERYONE,
+            "",
+            false
+        );
+    }
+
+    public static Properties toProperties(
+        HiveSettings settings,
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive
+    ) {
         HiveSettings s = settings != null ? settings.sanitized() : HiveSettings.defaults();
         Properties props = new Properties();
         props.setProperty(HiveMindConfig.KEY_SHARED_KNOCKBACK, Boolean.toString(s.sharedKnockback()));
@@ -187,6 +254,7 @@ public final class HiveMindConfigStorage {
         props.setProperty(HiveMindConfig.KEY_SYNC_EFFECTS, Boolean.toString(s.syncEffects()));
         props.setProperty(HiveMindConfig.KEY_SYNC_ADVANCEMENTS, Boolean.toString(s.syncAdvancements()));
         props.setProperty(HiveMindConfig.KEY_SYNC_HOTBAR, Boolean.toString(s.syncHotbar()));
+        props.setProperty(HiveMindConfig.KEY_SYNCED_INVENTORY_SLOTS, HiveSettings.formatSlotMask(s.syncedInventorySlotsMask()));
         props.setProperty(HiveMindConfig.KEY_SYNC_HELMET, Boolean.toString(s.syncHelmet()));
         props.setProperty(HiveMindConfig.KEY_SYNC_CHESTPLATE, Boolean.toString(s.syncChestplate()));
         props.setProperty(HiveMindConfig.KEY_SYNC_LEGGINGS, Boolean.toString(s.syncLeggings()));
@@ -194,7 +262,15 @@ public final class HiveMindConfigStorage {
         props.setProperty(HiveMindConfig.KEY_SYNC_MAIN_HAND, Boolean.toString(s.syncMainHand()));
         props.setProperty(HiveMindConfig.KEY_SYNC_OFF_HAND, Boolean.toString(s.syncOffHand()));
         props.setProperty(HiveMindConfig.KEY_SHARED_STORAGE, Boolean.toString(s.sharedStorage()));
+        props.setProperty(HiveMindConfig.KEY_INVITE_PERMISSION, s.invitePermission().configValue());
         props.setProperty(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, Boolean.toString(visitorTutorialToasts));
+        props.setProperty(HiveMindConfig.KEY_DEFAULT_HIVE_NAME, HiveMindConfig.sanitizeDefaultHiveName(defaultHiveName));
+        props.setProperty(
+            HiveMindConfig.KEY_DEFAULT_HIVE_JOIN_MODE,
+            (defaultHiveJoinMode != null ? defaultHiveJoinMode : DefaultHiveJoinMode.EVERYONE).configValue()
+        );
+        props.setProperty(HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS, HiveMindConfig.sanitizeDefaultHiveMembers(defaultHiveMembers));
+        props.setProperty(HiveMindConfig.KEY_ALLOW_NO_HIVE, Boolean.toString(allowNoHive));
         return props;
     }
 

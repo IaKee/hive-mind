@@ -13,6 +13,7 @@ import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientOnboardingToastController;
 import net.iakee.hivemind.client.ClientSharedStorageState;
+import net.iakee.hivemind.client.DevUiHotReload;
 import net.iakee.hivemind.client.HiveMindHudOverlay;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.network.HiveMindAirFeedPayload;
@@ -21,6 +22,7 @@ import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
 import net.iakee.hivemind.network.HiveMindFoodFeedPayload;
 import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
+import net.iakee.hivemind.network.HiveMindOpenSlotGridPayload;
 import net.iakee.hivemind.network.HiveMindSharedStoragePayload;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.iakee.hivemind.network.HiveMindTranslucencySyncPayload;
@@ -37,6 +39,7 @@ public class HiveMindClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         HiveMindManager.setClientReplicatedEffectFactorSupplier(ClientBondState::getEffectiveEffectsFactor);
+        DevUiHotReload.initialize();
 
         manageHivesKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
             "key.hivemind.manage_hives",
@@ -85,8 +88,21 @@ public class HiveMindClient implements ClientModInitializer {
             HiveMindSharedStoragePayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientSharedStorageState.update(payload))
         );
+        ClientPlayNetworking.registerGlobalReceiver(
+            HiveMindOpenSlotGridPayload.TYPE,
+            (payload, context) -> context.client().execute(() ->
+                ClientHiveActions.openInventorySlotsScreen(
+                    context.client(),
+                    null,
+                    payload.targetHiveId(),
+                    payload.targetHiveDisplayName(),
+                    payload.settings()
+                )
+            )
+        );
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            DevUiHotReload.tick(client);
             ClientOnboardingToastController.tick(client);
             if (client.player != null && manageHivesKey != null) {
                 while (manageHivesKey.consumeClick()) {

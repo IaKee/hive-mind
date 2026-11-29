@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/hive-mind-banner.png" alt="Hive Mind — shared inventory, armor, health, hunger, XP, progress, effects, Ender Chest and respawn" width="800">
+</p>
+
 # Hive Mind
 
 > **Estado: pré-publicação.** O projeto possui testes unitários, GameTests de servidor, um Client GameTest de fumaça e validação automática de idiomas. Uma publicação responsável ainda depende da matriz manual de cliente/multiplayer e da confirmação de autoria/licença dos assets gráficos. Consulte [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).

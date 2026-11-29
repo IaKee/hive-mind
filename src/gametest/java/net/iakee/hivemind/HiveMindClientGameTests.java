@@ -13,6 +13,7 @@ import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
 import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
 import net.iakee.hivemind.client.gui.HiveMindGroupListScreen;
+import net.iakee.hivemind.client.gui.HiveMindInventorySlotsScreen;
 import net.iakee.hivemind.client.gui.HiveMindManageHiveScreen;
 import net.iakee.hivemind.client.gui.PasswordEditBox;
 import net.iakee.hivemind.config.HiveMindConfig;
@@ -335,6 +336,68 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
             assertLayoutAtResolutionAndScale(context, 1280, 720, 2);
             assertLayoutAtResolutionAndScale(context, 1280, 720, 3);
             assertLayoutAtResolutionAndScale(context, 1280, 720, 4);
+
+            // 5a-2. Visual Inventory Slot Grid: Cancel discards edits, Save persists edits, and viewport stays clean
+            context.getInput().resizeWindow(TEST_WIDTH, TEST_HEIGHT);
+            context.runOnClient(minecraft -> {
+                minecraft.options.guiScale().set(0);
+                minecraft.resizeGui();
+                minecraft.gui.setScreen(new HiveMindSettingsScreen(new TitleScreen(), minecraft.options));
+            });
+            context.waitForScreen(HiveMindSettingsScreen.class);
+            context.runOnClient(minecraft -> {
+                HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                AbstractWidget slotsBtn = findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.configure_slots", 36);
+                if (slotsBtn instanceof Button button) {
+                    button.onPress(new KeyEvent(0, 0, 0));
+                } else {
+                    throw new AssertionError("Expected Button for hivemind.settings.configure_slots");
+                }
+            });
+            context.waitForScreen(HiveMindInventorySlotsScreen.class);
+            context.runOnClient(minecraft -> {
+                HiveMindInventorySlotsScreen slotScreen = (HiveMindInventorySlotsScreen) minecraft.gui.screen();
+                findButtonByText(slotScreen, "hivemind.slots.preset.main").onPress(new KeyEvent(0, 0, 0));
+                if (slotScreen.getDraftSlotSync().syncedInventorySlotsMask() != HiveMindConfig.MAIN_INVENTORY_SLOT_MASK) {
+                    throw new AssertionError("Main Only preset must select slots 9..35 in draft");
+                }
+                findButtonByText(slotScreen, "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+            });
+            context.waitForScreen(HiveMindSettingsScreen.class);
+            context.runOnClient(minecraft -> {
+                if (HiveMindConfig.getSyncedInventorySlotsMask() != HiveMindConfig.ALL_INVENTORY_SLOTS_MASK) {
+                    throw new AssertionError("Cancel on Inventory Slot Grid must discard draft edits");
+                }
+                HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                AbstractWidget slotsBtn = findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.configure_slots", 36);
+                ((Button) slotsBtn).onPress(new KeyEvent(0, 0, 0));
+            });
+            context.waitForScreen(HiveMindInventorySlotsScreen.class);
+            context.runOnClient(minecraft -> {
+                HiveMindInventorySlotsScreen slotScreen = (HiveMindInventorySlotsScreen) minecraft.gui.screen();
+                findButtonByText(slotScreen, "hivemind.slots.preset.hotbar").onPress(new KeyEvent(0, 0, 0));
+                if (slotScreen.getDraftSlotSync().syncedInventorySlotsMask() != HiveMindConfig.HOTBAR_SLOT_MASK) {
+                    throw new AssertionError("Hotbar Only preset must select slots 0..8 in draft");
+                }
+                findButtonByText(slotScreen, "hivemind.gui.save").onPress(new KeyEvent(0, 0, 0));
+            });
+            context.waitForScreen(HiveMindSettingsScreen.class);
+            context.runOnClient(minecraft -> {
+                if (HiveMindConfig.getSyncedInventorySlotsMask() != HiveMindConfig.HOTBAR_SLOT_MASK) {
+                    throw new AssertionError("Save on Inventory Slot Grid must persist HOTBAR_SLOT_MASK");
+                }
+                HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.configure_slots", 9);
+                HiveMindConfig.resetToDefaults();
+            });
+
+            assertSlotGridLayoutAtResolutionAndScale(context, 640, 360, 1);
+            assertSlotGridLayoutAtResolutionAndScale(context, 640, 360, 2);
+            assertSlotGridLayoutAtResolutionAndScale(context, 1280, 720, 1);
+            assertSlotGridLayoutAtResolutionAndScale(context, 1280, 720, 2);
+            assertSlotGridLayoutAtResolutionAndScale(context, 1280, 720, 3);
+            assertSlotGridLayoutAtResolutionAndScale(context, 1280, 720, 4);
+
             context.runOnClient(minecraft -> {
                 minecraft.options.guiScale().set(0);
                 minecraft.resizeGui();
@@ -719,6 +782,220 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                     if (net.iakee.hivemind.client.ClientSharedStorageState.getContainerId() != -1) {
                         throw new AssertionError("Closing ContainerScreen must clear ClientSharedStorageState");
                     }
+
+                    // 12. Verify OP gain auto-closes open Hive menu, solo leave warning opens, and join requests render
+                    HiveMindStateSyncPayload nonOpWorld = new HiveMindStateSyncPayload(
+                        HiveMindData.DEFAULT_HIVE_ID,
+                        "Spawn",
+                        true,
+                        true,
+                        null,
+                        "",
+                        HivePrivacyMode.OPEN,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        true,
+                        true,
+                        "Spawn",
+                        net.iakee.hivemind.config.DefaultHiveJoinMode.EVERYONE,
+                        "",
+                        HiveSettings.defaults(),
+                        List.of(),
+                        List.of(
+                            new HiveMindStateSyncPayload.HiveSummary(HiveMindData.DEFAULT_HIVE_ID, "Spawn", HivePrivacyMode.OPEN, "", 1, 1, false, true),
+                            new HiveMindStateSyncPayload.HiveSummary(betaId, "Beta", HivePrivacyMode.INVITE_ONLY, "BetaLead", 1, 1, false, false)
+                        ),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of()
+                    );
+                    ClientHiveState.update(nonOpWorld);
+                    minecraft.gui.setScreen(new HiveMindGroupListScreen(null));
+                });
+                context.waitForScreen(HiveMindGroupListScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindGroupListScreen listScreen = (HiveMindGroupListScreen) minecraft.gui.screen();
+                    ContainerObjectSelectionList<?> list = findSelectionList(listScreen);
+                    // Non-OP can Request INVITE_ONLY Beta and Leave default Spawn when allowNoHive=true
+                    findRowButtonByText(list, "hivemind.gui.request_short");
+                    Button leaveDefaultBtn = findRowButtonByText(list, "hivemind.gui.leave_short");
+                    leaveDefaultBtn.onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof ConfirmScreen soloConfirm)
+                        || !soloConfirm.getTitle().getString().contains("Spawn")) {
+                        throw new AssertionError("Leaving with allowNoHive enabled must show wipe/respawn ConfirmScreen");
+                    }
+                    findButtonByAnyText(soloConfirm, "gui.no", "gui.cancel").onPress(new KeyEvent(0, 0, 0));
+                    if (!(minecraft.gui.screen() instanceof HiveMindGroupListScreen)) {
+                        throw new AssertionError("Cancelling solo leave must return to GroupListScreen");
+                    }
+
+                    // Simulate receiving OP while GroupListScreen is open -> screen must close automatically
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        HiveMindData.DEFAULT_HIVE_ID,
+                        "Spawn",
+                        true,
+                        true,
+                        null,
+                        "",
+                        HivePrivacyMode.OPEN,
+                        false,
+                        true,
+                        false,
+                        true,
+                        true,
+                        true,
+                        false,
+                        true,
+                        true,
+                        "Spawn",
+                        net.iakee.hivemind.config.DefaultHiveJoinMode.EVERYONE,
+                        "",
+                        HiveSettings.defaults(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of()
+                    ));
+                });
+                context.waitTicks(2);
+                context.runOnClient(minecraft -> {
+                    if (minecraft.gui.screen() != null) {
+                        throw new AssertionError("Gaining OP while a Hive menu is open must close it so OP options show on reopen");
+                    }
+
+                    // ActiveGroupScreen displays incoming JoinRequestEntry accept/decline to non-OP member when allowed
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        betaId,
+                        "Beta",
+                        true,
+                        false,
+                        peerUuid,
+                        "BetaLead",
+                        HivePrivacyMode.INVITE_ONLY,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        true,
+                        false,
+                        true,
+                        false,
+                        "world",
+                        net.iakee.hivemind.config.DefaultHiveJoinMode.EVERYONE,
+                        "",
+                        HiveSettings.defaults(),
+                        List.of(
+                            new HiveMindStateSyncPayload.MemberSummary(peerUuid, "BetaLead", true, true),
+                            new HiveMindStateSyncPayload.MemberSummary(selfUuid, "Player", false, true)
+                        ),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(new HiveMindStateSyncPayload.JoinRequestSummary(java.util.UUID.randomUUID(), "Seeker", "world")),
+                        List.of()
+                    ));
+                    minecraft.gui.setScreen(new HiveMindActiveGroupScreen(null));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen activeScreen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    findButtonByText(activeScreen, "hivemind.gui.invite.button");
+                    ContainerObjectSelectionList<?> memberList = findSelectionList(activeScreen);
+                    findRowButtonByText(memberList, "hivemind.gui.invite.accept");
+                    findRowButtonByText(memberList, "hivemind.gui.invite.decline");
+
+                    // 10. Loop-free navigation: Manage Hives <-> Sharing Rules redirects without stacking loops
+                    java.util.UUID leaderUuid = minecraft.player.getUUID();
+                    String leaderName = minecraft.player.getScoreboardName();
+                    ClientHiveState.update(new HiveMindStateSyncPayload(
+                        HiveMindData.TEAM_HIVE_PREFIX + "TestHive",
+                        "TestHive",
+                        false,
+                        leaderUuid,
+                        leaderName,
+                        HivePrivacyMode.OPEN,
+                        false,
+                        false,
+                        true,
+                        true,
+                        true,
+                        true,
+                        true,
+                        HiveSettings.defaults(),
+                        List.of(new HiveMindStateSyncPayload.MemberSummary(leaderUuid, leaderName, true, true)),
+                        List.of(),
+                        List.of(),
+                        List.of()
+                    ));
+                    minecraft.gui.setScreen(new HiveMindActiveGroupScreen(null));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen activeScreen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    findButtonByText(activeScreen, "hivemind.gui.sharing_settings").onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindSettingsScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                    if (!(settingsScreen.getLastScreen() instanceof HiveMindActiveGroupScreen)) {
+                        throw new AssertionError("Direct Sharing Rules from ActiveGroup must allow 1-step back to ActiveGroup");
+                    }
+                    Button manageHivesBtn = (Button) findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.manage_hives");
+                    manageHivesBtn.onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen activeScreen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    if (activeScreen.getParentScreen() != null) {
+                        throw new AssertionError("Redirecting back to Manage Hives must NOT stack HiveMindSettingsScreen as parent");
+                    }
+                    minecraft.gui.setScreen(new HiveMindSettingsScreen(new TitleScreen(), minecraft.options));
+                });
+                context.waitForScreen(HiveMindSettingsScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                    Button manageHivesBtn = (Button) findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.manage_hives");
+                    manageHivesBtn.onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindActiveGroupScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindActiveGroupScreen activeScreen = (HiveMindActiveGroupScreen) minecraft.gui.screen();
+                    findButtonByText(activeScreen, "hivemind.gui.sharing_settings").onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindSettingsScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                    if (!(settingsScreen.getLastScreen() instanceof TitleScreen)) {
+                        throw new AssertionError("Redirecting back to Sharing Rules must preserve TitleScreen external root without loop");
+                    }
+                    // Also open in-world Slot Grid, toggle Main Only, Save, and verify Settings updates & returns cleanly
+                    Button slotsBtn = (Button) findWidgetByPrefix(collectOptionWidgets(settingsScreen), "hivemind.settings.configure_slots", 36);
+                    slotsBtn.onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindInventorySlotsScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindInventorySlotsScreen slotScreen = (HiveMindInventorySlotsScreen) minecraft.gui.screen();
+                    findButtonByText(slotScreen, "hivemind.slots.preset.main").onPress(new KeyEvent(0, 0, 0));
+                    findButtonByText(slotScreen, "hivemind.gui.save").onPress(new KeyEvent(0, 0, 0));
+                });
+                context.waitForScreen(HiveMindSettingsScreen.class);
+                context.runOnClient(minecraft -> {
+                    HiveMindSettingsScreen settingsScreen = (HiveMindSettingsScreen) minecraft.gui.screen();
+                    settingsScreen.onClose();
+                });
+                context.waitForScreen(TitleScreen.class);
+                context.runOnClient(minecraft -> {
+                    ClientHiveState.reset();
+                    minecraft.gui.setScreen(null);
                 });
             }
         } finally {
@@ -934,6 +1211,29 @@ public final class HiveMindClientGameTests implements FabricClientGameTest {
                                 + ": " + button.getMessage().getString()
                         );
                     }
+                }
+            }
+        });
+    }
+
+    private static void assertSlotGridLayoutAtResolutionAndScale(
+        ClientGameTestContext context,
+        int windowWidth,
+        int windowHeight,
+        int guiScale
+    ) {
+        context.getInput().resizeWindow(windowWidth, windowHeight);
+        context.runOnClient(minecraft -> {
+            minecraft.options.guiScale().set(guiScale);
+            minecraft.resizeGui();
+            minecraft.gui.setScreen(new HiveMindInventorySlotsScreen(new TitleScreen()));
+        });
+        context.waitForScreen(HiveMindInventorySlotsScreen.class);
+        context.runOnClient(minecraft -> {
+            HiveMindInventorySlotsScreen screen = (HiveMindInventorySlotsScreen) minecraft.gui.screen();
+            for (var child : screen.children()) {
+                if (child instanceof AbstractWidget widget) {
+                    assertWidgetInViewport(widget, screen.width, screen.height);
                 }
             }
         });

@@ -30,13 +30,54 @@ public final class HiveMindConfigStore {
         HiveSettings settings,
         SlotSyncState slotSyncState,
         boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
         boolean invalidAffinityResetPending
     ) {
-        static final State DEFAULTS = from(HiveSettings.defaults(), true, false);
+        static final State DEFAULTS = from(
+            HiveSettings.defaults(),
+            true,
+            HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
+            DefaultHiveJoinMode.EVERYONE,
+            "",
+            false,
+            false
+        );
 
-        static State from(HiveSettings settings, boolean visitorTutorialToasts, boolean invalidAffinityResetPending) {
+        static State from(
+            HiveSettings settings,
+            boolean visitorTutorialToasts,
+            String defaultHiveName,
+            DefaultHiveJoinMode defaultHiveJoinMode,
+            String defaultHiveMembers,
+            boolean allowNoHive,
+            boolean invalidAffinityResetPending
+        ) {
             HiveSettings clean = settings != null ? settings.sanitized() : HiveSettings.defaults();
-            return new State(clean, clean.slotSyncState(), visitorTutorialToasts, invalidAffinityResetPending);
+            return new State(
+                clean,
+                clean.slotSyncState(),
+                visitorTutorialToasts,
+                HiveMindConfig.sanitizeDefaultHiveName(defaultHiveName),
+                defaultHiveJoinMode != null ? defaultHiveJoinMode : DefaultHiveJoinMode.EVERYONE,
+                HiveMindConfig.sanitizeDefaultHiveMembers(defaultHiveMembers),
+                allowNoHive,
+                invalidAffinityResetPending
+            );
+        }
+
+        State withSettings(HiveSettings next) {
+            return from(
+                next,
+                this.visitorTutorialToasts,
+                this.defaultHiveName,
+                this.defaultHiveJoinMode,
+                this.defaultHiveMembers,
+                this.allowNoHive,
+                this.invalidAffinityResetPending
+            );
         }
     }
 
@@ -75,6 +116,43 @@ public final class HiveMindConfigStore {
 
     public boolean isVisitorTutorialToastsEnabled() {
         return this.state.visitorTutorialToasts();
+    }
+
+    public String getDefaultHiveName() {
+        return this.state.defaultHiveName();
+    }
+
+    public DefaultHiveJoinMode getDefaultHiveJoinMode() {
+        return this.state.defaultHiveJoinMode();
+    }
+
+    public String getDefaultHiveMembers() {
+        return this.state.defaultHiveMembers();
+    }
+
+    public boolean isAllowNoHiveEnabled() {
+        return this.state.allowNoHive();
+    }
+
+    public boolean isPlayerInDefaultHiveRoster(java.util.UUID playerUuid, @Nullable String playerName) {
+        String raw = this.state.defaultHiveMembers();
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        String uuidStr = playerUuid != null ? playerUuid.toString() : null;
+        for (String token : raw.split("[,;\\n]+")) {
+            String trimmed = token.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (playerName != null && trimmed.equalsIgnoreCase(playerName)) {
+                return true;
+            }
+            if (uuidStr != null && trimmed.equalsIgnoreCase(uuidStr)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public synchronized void load() {
@@ -125,6 +203,10 @@ public final class HiveMindConfigStore {
         State nextState = State.from(
             parsed.settings(),
             parsed.visitorTutorialToasts(),
+            parsed.defaultHiveName(),
+            parsed.defaultHiveJoinMode(),
+            parsed.defaultHiveMembers(),
+            parsed.allowNoHive(),
             parsed.invalidAffinityResetPending()
         );
         if (beforeApply != null) {
@@ -154,7 +236,15 @@ public final class HiveMindConfigStore {
         if (!current.invalidAffinityResetPending()) {
             return false;
         }
-        this.state = new State(current.settings(), current.slotSyncState(), current.visitorTutorialToasts(), false);
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            current.allowNoHive(),
+            false
+        );
         return true;
     }
 
@@ -164,7 +254,14 @@ public final class HiveMindConfigStore {
 
     public synchronized boolean saveToPath(Path path) {
         State current = this.state;
-        Properties props = HiveMindConfigStorage.toProperties(current.settings(), current.visitorTutorialToasts());
+        Properties props = HiveMindConfigStorage.toProperties(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            current.allowNoHive()
+        );
         HiveMindConfigStorage.SaveResult result = HiveMindConfigStorage.saveProperties(path, props);
         this.lastSaveErrorMessage = result.errorMessage();
         return result.success();
@@ -175,13 +272,111 @@ public final class HiveMindConfigStore {
         if (current.visitorTutorialToasts() == enabled && Files.exists(getConfigPath())) {
             return true;
         }
-        this.state = new State(current.settings(), current.slotSyncState(), enabled, current.invalidAffinityResetPending());
+        this.state = State.from(
+            current.settings(),
+            enabled,
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            current.allowNoHive(),
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean setDefaultHiveName(String name) {
+        String clean = HiveMindConfig.sanitizeDefaultHiveName(name);
+        State current = this.state;
+        if (current.defaultHiveName().equals(clean) && Files.exists(getConfigPath())) {
+            return true;
+        }
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            clean,
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            current.allowNoHive(),
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean setDefaultHiveJoinMode(DefaultHiveJoinMode mode) {
+        DefaultHiveJoinMode clean = mode != null ? mode : DefaultHiveJoinMode.EVERYONE;
+        State current = this.state;
+        if (current.defaultHiveJoinMode() == clean && Files.exists(getConfigPath())) {
+            return true;
+        }
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            clean,
+            current.defaultHiveMembers(),
+            current.allowNoHive(),
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean setDefaultHiveMembers(String members) {
+        String clean = HiveMindConfig.sanitizeDefaultHiveMembers(members);
+        State current = this.state;
+        if (current.defaultHiveMembers().equals(clean) && Files.exists(getConfigPath())) {
+            return true;
+        }
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            clean,
+            current.allowNoHive(),
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean setAllowNoHive(boolean enabled) {
+        State current = this.state;
+        if (current.allowNoHive() == enabled && Files.exists(getConfigPath())) {
+            return true;
+        }
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            enabled,
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean applyWorldHiveConfig(
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive
+    ) {
+        State current = this.state;
+        this.state = State.from(
+            current.settings(),
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            current.invalidAffinityResetPending()
+        );
         return save();
     }
 
     public synchronized boolean applyHiveSettings(HiveSettings settings) {
-        State current = this.state;
-        this.state = State.from(settings, current.visitorTutorialToasts(), current.invalidAffinityResetPending());
+        this.state = this.state.withSettings(settings);
         return save();
     }
 
@@ -200,6 +395,12 @@ public final class HiveMindConfigStore {
             }
             return setVisitorTutorialToasts(enabled);
         }
+        if (HiveMindConfig.KEY_ALLOW_NO_HIVE.equals(key)) {
+            if (beforeCommit != null) {
+                beforeCommit.accept(this.state.slotSyncState());
+            }
+            return setAllowNoHive(enabled);
+        }
         HiveSettings currentSettings = this.state.settings();
         HiveSettings nextSettings = currentSettings.withBooleanSetting(key, enabled);
         if (nextSettings == currentSettings && !isKnownBooleanSettingKey(key)) {
@@ -209,6 +410,26 @@ public final class HiveMindConfigStore {
             beforeCommit.accept(nextSettings.slotSyncState());
         }
         return updateSettings(ignored -> nextSettings);
+    }
+
+    public synchronized boolean setSyncedInventorySlotsMask(long mask) {
+        return updateSettings(s -> s.withSyncedInventorySlotsMask(mask));
+    }
+
+    public synchronized boolean setSlotSyncStateWithTransition(
+        SlotSyncState slotSync,
+        @Nullable Consumer<SlotSyncState> beforeCommit
+    ) {
+        HiveSettings currentSettings = this.state.settings();
+        HiveSettings nextSettings = currentSettings.withSlotSyncState(slotSync).sanitized();
+        if (beforeCommit != null) {
+            beforeCommit.accept(nextSettings.slotSyncState());
+        }
+        return updateSettings(ignored -> nextSettings);
+    }
+
+    public synchronized boolean setInvitePermission(HiveInvitePermission permission) {
+        return updateSettings(s -> s.withInvitePermission(permission));
     }
 
     public synchronized boolean setSharedMobSoundFilter(MobSoundFilter filter) {
@@ -249,7 +470,7 @@ public final class HiveMindConfigStore {
         if (next.equals(current.settings()) && Files.exists(getConfigPath())) {
             return true;
         }
-        this.state = State.from(next, current.visitorTutorialToasts(), current.invalidAffinityResetPending());
+        this.state = current.withSettings(next);
         return save();
     }
 
@@ -276,7 +497,8 @@ public final class HiveMindConfigStore {
                  HiveMindConfig.KEY_SYNC_MAIN_HAND,
                  HiveMindConfig.KEY_SYNC_OFF_HAND,
                  HiveMindConfig.KEY_SHARED_STORAGE,
-                 HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS -> true;
+                 HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS,
+                 HiveMindConfig.KEY_ALLOW_NO_HIVE -> true;
             default -> false;
         };
     }

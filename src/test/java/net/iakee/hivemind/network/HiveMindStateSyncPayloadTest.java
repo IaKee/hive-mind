@@ -61,4 +61,51 @@ class HiveMindStateSyncPayloadTest {
         assertFalse(Character.isHighSurrogate(clipped.charAt(clipped.length() - 1)));
         assertEquals("", HiveMindStateSyncPayload.clip(null));
     }
+
+    @Test
+    void soloModeWorldHiveAndJoinRequestFieldsRoundTrip() {
+        java.util.UUID reqUuid = java.util.UUID.randomUUID();
+        HiveMindStateSyncPayload payload = new HiveMindStateSyncPayload(
+            HiveMindData.NO_HIVE_ID,
+            "",
+            false,
+            false,
+            null,
+            "",
+            HivePrivacyMode.OPEN,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            true,
+            true,
+            "Overworld",
+            net.iakee.hivemind.config.DefaultHiveJoinMode.SELECTED,
+            "Alex, Steve",
+            HiveSettings.defaults().withInvitePermission(net.iakee.hivemind.config.HiveInvitePermission.LEADER_ONLY),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new HiveMindStateSyncPayload.JoinRequestSummary(reqUuid, "Requester", "world")),
+            List.of("team:Beta")
+        );
+
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindStateSyncPayload.STREAM_CODEC.encode(buf, payload);
+        HiveMindStateSyncPayload decoded = HiveMindStateSyncPayload.STREAM_CODEC.decode(buf);
+
+        assertFalse(decoded.inHive());
+        assertTrue(decoded.allowNoHive());
+        assertTrue(decoded.canManageJoinRequests());
+        assertEquals("Overworld", decoded.defaultHiveName());
+        assertEquals(net.iakee.hivemind.config.DefaultHiveJoinMode.SELECTED, decoded.defaultHiveJoinMode());
+        assertEquals("Alex, Steve", decoded.defaultHiveMembers());
+        assertEquals(1, decoded.pendingJoinRequests().size());
+        assertEquals("Requester", decoded.pendingJoinRequests().getFirst().requesterName());
+        assertEquals(List.of("team:Beta"), decoded.outgoingJoinRequests());
+    }
 }

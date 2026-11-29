@@ -470,10 +470,10 @@ public final class HiveMind {
         HiveSettings activeSettings = this.effectiveSettings();
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
             ItemStack copy = playerItems.get(i).copy();
-            if (activeSettings.isHotbarSlotSynced(i)) {
+            if (activeSettings.isInventorySlotSynced(i)) {
                 this.items.set(i, copy);
-            } else if (i < PersonalInventoryState.HOTBAR_SIZE) {
-                personal.getHotbarItems().set(i, copy);
+            } else {
+                personal.getItems().set(i, copy);
             }
         }
 

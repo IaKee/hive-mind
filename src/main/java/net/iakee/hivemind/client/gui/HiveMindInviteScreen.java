@@ -79,7 +79,7 @@ public final class HiveMindInviteScreen extends HiveMindScreenBase {
 
     @Override
     protected void onHiveStateUpdated() {
-        if (!ClientHiveState.canManageCurrentCustomHive(this.minecraft) && this.minecraft != null) {
+        if (!ClientHiveState.canManageJoinRequests(this.minecraft) && this.minecraft != null) {
             this.minecraft.gui.setScreen(new HiveMindGroupListScreen(this.parent));
             return;
         }

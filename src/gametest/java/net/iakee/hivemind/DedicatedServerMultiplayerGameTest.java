@@ -84,7 +84,13 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
             HiveMindConfig.resetToDefaults();
             context.getInput().resizeWindow(854, 480);
 
-            try (TestDedicatedServerContext serverCtx = context.worldBuilder().createServer()) {
+            java.util.Properties serverProperties = new java.util.Properties();
+            try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+                serverProperties.setProperty("server-port", Integer.toString(socket.getLocalPort()));
+            } catch (java.io.IOException e) {
+                throw new AssertionError("Failed to allocate an ephemeral test server port", e);
+            }
+            try (TestDedicatedServerContext serverCtx = context.worldBuilder().createServer(serverProperties)) {
                 UUID playerUuid;
                 String squadHiveId = HiveMindData.TEAM_HIVE_PREFIX + "Squad";
 

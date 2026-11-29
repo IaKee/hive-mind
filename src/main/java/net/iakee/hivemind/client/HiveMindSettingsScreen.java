@@ -2,6 +2,8 @@ package net.iakee.hivemind.client;
 
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
@@ -10,6 +12,7 @@ import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineTextWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
@@ -47,11 +50,25 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     private boolean canEditSharingRules = true;
     private boolean awaitingServerSync = false;
     private boolean lastKnownCanEdit = true;
+    private boolean lastKnownCanEditWorldHive = true;
+    private @Nullable Boolean knownAdminState;
     private String lastKnownHiveId = "";
+    private String workingDefaultHiveName = HiveMindConfig.DEFAULT_WORLD_HIVE_NAME;
+    private DefaultHiveJoinMode workingDefaultHiveJoinMode = DefaultHiveJoinMode.EVERYONE;
+    private String workingDefaultHiveMembers = "";
+    private boolean workingAllowNoHive = false;
+    private boolean worldHiveTextDirty = false;
 
     private final Map<String, CycleButton<Boolean>> booleanButtons = new LinkedHashMap<>();
     private final Map<String, CycleButton<HiveMindConfig.MultiMemberScalingMode>> scalingModeButtons = new LinkedHashMap<>();
     private @Nullable CycleButton<Boolean> visitorToastsButton;
+    private @Nullable CycleButton<HiveInvitePermission> invitePermissionButton;
+    private @Nullable EditBox defaultHiveNameBox;
+    private @Nullable CycleButton<DefaultHiveJoinMode> defaultHiveJoinModeButton;
+    private @Nullable EditBox defaultHiveMembersBox;
+    private @Nullable CycleButton<Boolean> allowNoHiveButton;
+    private @Nullable Button applyWorldHiveButton;
+    private @Nullable Button configureSlotsButton;
     private @Nullable MultiLineTextWidget affinityDamageIndicator;
     private @Nullable CycleButton<Boolean> mainHandButton;
     private @Nullable CycleButton<Boolean> wipeCreativeButton;
@@ -63,6 +80,11 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
 
     public HiveMindSettingsScreen(Screen lastScreen, Options options) {
         super(lastScreen, options, TITLE);
+        this.knownAdminState = ClientHiveState.isSynced() ? ClientHiveState.isServerAdmin() : null;
+    }
+
+    public @Nullable Screen getLastScreen() {
+        return this.lastScreen;
     }
 
     @Override
@@ -73,11 +95,25 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     }
 
     @Override
+    public void added() {
+        super.added();
+        ClientHiveState.setChangeListener(this::onHiveStateUpdated);
+        refreshPermissionsAndWorkingSettings();
+        boolean visitorToasts = (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced())
+            ? ClientHiveState.isVisitorTutorialToastsEnabled()
+            : HiveMindConfig.isVisitorTutorialToastsEnabled();
+        syncWidgetsFromServerState(this.workingSettings, visitorToasts);
+    }
+
+    @Override
     public void removed() {
         for (DeferredCommitSlider slider : allSliders()) {
             if (slider != null) {
                 slider.flushPendingOnClose();
             }
+        }
+        if (this.worldHiveTextDirty && canEditGlobalToasts()) {
+            commitWorldHiveConfig();
         }
         ClientHiveState.setChangeListener(null);
         super.removed();
@@ -85,15 +121,27 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
 
     private void onHiveStateUpdated() {
         boolean nextCanEdit = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
+        boolean nextCanEditWorldHive = canEditGlobalToasts();
         String nextHiveId = ClientHiveState.getCurrentHiveId();
         if (this.minecraft == null) {
             return;
         }
         this.minecraft.execute(() -> {
-            if (this.minecraft == null || this.minecraft.gui.screen() != this) {
+            if (!DevUiHotReload.isActiveScreen(this.minecraft, this)) {
                 return;
             }
-            if (nextCanEdit != this.lastKnownCanEdit || !nextHiveId.equals(this.lastKnownHiveId)) {
+            if (ClientHiveState.isSynced()) {
+                boolean nowAdmin = ClientHiveState.isServerAdmin();
+                if (Boolean.FALSE.equals(this.knownAdminState) && nowAdmin) {
+                    this.knownAdminState = Boolean.TRUE;
+                    this.minecraft.gui.setScreen(null);
+                    return;
+                }
+                this.knownAdminState = nowAdmin;
+            }
+            if (nextCanEdit != this.lastKnownCanEdit
+                || nextCanEditWorldHive != this.lastKnownCanEditWorldHive
+                || !nextHiveId.equals(this.lastKnownHiveId)) {
                 this.rebuildWidgets();
                 return;
             }
@@ -113,6 +161,27 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         if (this.visitorToastsButton != null) {
             this.visitorToastsButton.setValue(syncedVisitorToasts);
         }
+        if (this.invitePermissionButton != null) {
+            this.invitePermissionButton.setValue(clean.invitePermission());
+        }
+        if (this.defaultHiveJoinModeButton != null) {
+            this.workingDefaultHiveJoinMode = ClientHiveState.getDefaultHiveJoinMode();
+            this.defaultHiveJoinModeButton.setValue(this.workingDefaultHiveJoinMode);
+        }
+        if (this.allowNoHiveButton != null) {
+            this.workingAllowNoHive = ClientHiveState.isAllowNoHive();
+            this.allowNoHiveButton.setValue(this.workingAllowNoHive);
+        }
+        if (!this.worldHiveTextDirty) {
+            this.workingDefaultHiveName = ClientHiveState.getDefaultHiveName();
+            this.workingDefaultHiveMembers = ClientHiveState.getDefaultHiveMembers();
+            if (this.defaultHiveNameBox != null && !this.defaultHiveNameBox.isFocused()) {
+                this.defaultHiveNameBox.setValue(this.workingDefaultHiveName);
+            }
+            if (this.defaultHiveMembersBox != null && !this.defaultHiveMembersBox.isFocused()) {
+                this.defaultHiveMembersBox.setValue(this.workingDefaultHiveMembers);
+            }
+        }
 
         syncBooleanButton(HiveMindConfig.KEY_SYNC_HOTBAR, clean.syncHotbar());
         updateMainHandButtonState(clean.syncHotbar());
@@ -122,6 +191,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         syncBooleanButton(HiveMindConfig.KEY_SYNC_LEGGINGS, clean.syncLeggings());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_BOOTS, clean.syncBoots());
         syncBooleanButton(HiveMindConfig.KEY_SHARED_STORAGE, clean.sharedStorage());
+        updateConfigureSlotsButtonLabel(clean);
         syncBooleanButton(HiveMindConfig.KEY_SYNC_ADVANCEMENTS, clean.syncAdvancements());
         syncBooleanButton(HiveMindConfig.KEY_SYNC_EFFECTS, clean.syncEffects());
         syncBooleanButton(HiveMindConfig.KEY_SHARED_KNOCKBACK, clean.sharedKnockback());
@@ -187,6 +257,10 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.workingSettings = ClientHiveState.getCurrentHiveSettings();
             this.canEditSharingRules = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
             this.lastKnownHiveId = ClientHiveState.getCurrentHiveId();
+            this.workingDefaultHiveName = ClientHiveState.getDefaultHiveName();
+            this.workingDefaultHiveJoinMode = ClientHiveState.getDefaultHiveJoinMode();
+            this.workingDefaultHiveMembers = ClientHiveState.getDefaultHiveMembers();
+            this.workingAllowNoHive = ClientHiveState.isAllowNoHive();
         } else if (ClientHiveState.isMultiplayerSession(this.minecraft)) {
             // Remote server without Hive Mind, or its state has not arrived yet: edits to the local
             // config would never reach it, so stay read-only until a sync arrives (BL-021.08).
@@ -194,12 +268,22 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.canEditSharingRules = false;
             this.awaitingServerSync = true;
             this.lastKnownHiveId = "";
+            this.workingDefaultHiveName = HiveMindConfig.getDefaultHiveName();
+            this.workingDefaultHiveJoinMode = HiveMindConfig.getDefaultHiveJoinMode();
+            this.workingDefaultHiveMembers = HiveMindConfig.getDefaultHiveMembers();
+            this.workingAllowNoHive = HiveMindConfig.isAllowNoHive();
         } else {
             this.workingSettings = HiveMindConfig.toHiveSettings();
             this.canEditSharingRules = true;
             this.lastKnownHiveId = "";
+            this.workingDefaultHiveName = HiveMindConfig.getDefaultHiveName();
+            this.workingDefaultHiveJoinMode = HiveMindConfig.getDefaultHiveJoinMode();
+            this.workingDefaultHiveMembers = HiveMindConfig.getDefaultHiveMembers();
+            this.workingAllowNoHive = HiveMindConfig.isAllowNoHive();
         }
+        this.worldHiveTextDirty = false;
         this.lastKnownCanEdit = this.canEditSharingRules;
+        this.lastKnownCanEditWorldHive = canEditGlobalToasts();
     }
 
     @Override
@@ -207,6 +291,13 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         this.booleanButtons.clear();
         this.scalingModeButtons.clear();
         this.visitorToastsButton = null;
+        this.invitePermissionButton = null;
+        this.defaultHiveNameBox = null;
+        this.defaultHiveJoinModeButton = null;
+        this.defaultHiveMembersBox = null;
+        this.allowNoHiveButton = null;
+        this.applyWorldHiveButton = null;
+        this.configureSlotsButton = null;
         this.mainHandButton = null;
         this.wipeCreativeButton = null;
         this.mobSoundFilterButton = null;
@@ -223,11 +314,10 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         this.list.addHeader(Component.translatable("hivemind.settings.section.community"));
 
         if (syncedInWorld) {
-            Component hiveContext = Component.translatable(
-                "hivemind.settings.current_hive_banner",
-                ClientHiveState.getCurrentHiveDisplayName()
-            ).withStyle(ChatFormatting.AQUA);
-            this.list.addBig(new MultiLineTextWidget(hiveContext, this.font).setMaxWidth(310).setCentered(true));
+            Component hiveContext = ClientHiveState.isInHive()
+                ? Component.translatable("hivemind.settings.current_hive_banner", ClientHiveState.getCurrentHiveDisplayName())
+                : Component.translatable("hivemind.settings.current_hive_banner.solo");
+            this.list.addBig(new MultiLineTextWidget(hiveContext.copy().withStyle(ChatFormatting.AQUA), this.font).setMaxWidth(310).setCentered(true));
         } else if (!inWorld) {
             MultiLineTextWidget localScopeNotice = new MultiLineTextWidget(
                 Component.translatable("hivemind.settings.local_scope_notice").withStyle(ChatFormatting.GOLD),
@@ -295,8 +385,121 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.list.addBig(this.visitorToastsButton);
         }
 
+        this.invitePermissionButton = CycleButton.<HiveInvitePermission>builder(
+                value -> Component.translatable(value.translationKey()),
+                s.invitePermission()
+            )
+            .withValues(HiveInvitePermission.values())
+            .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.invite_permission.tooltip")))
+            .create(
+                0,
+                0,
+                310,
+                20,
+                Component.translatable("hivemind.settings.invite_permission"),
+                (btn, value) -> mutateInvitePermission(value)
+            );
+        this.list.addBig(this.invitePermissionButton);
+
+        if (canEditGlobalToasts()) {
+            // Default World Hive Settings (Host/OP / offline config)
+            this.list.addHeader(Component.translatable("hivemind.settings.section.world_hive"));
+
+            this.defaultHiveNameBox = new EditBox(
+                this.font,
+                0,
+                0,
+                310,
+                20,
+                Component.translatable("hivemind.settings.default_hive_name")
+            );
+            this.defaultHiveNameBox.setMaxLength(HiveMindConfig.MAX_DEFAULT_HIVE_NAME_LENGTH);
+            this.defaultHiveNameBox.setHint(Component.translatable("hivemind.settings.default_hive_name.hint"));
+            this.defaultHiveNameBox.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.default_hive_name.tooltip")));
+            this.defaultHiveNameBox.setValue(this.workingDefaultHiveName);
+            this.defaultHiveNameBox.setResponder(val -> {
+                this.workingDefaultHiveName = val;
+                this.worldHiveTextDirty = true;
+            });
+            this.list.addBig(this.defaultHiveNameBox);
+
+            this.defaultHiveJoinModeButton = CycleButton.<DefaultHiveJoinMode>builder(
+                    value -> Component.translatable(value.translationKey()),
+                    this.workingDefaultHiveJoinMode
+                )
+                .withValues(DefaultHiveJoinMode.values())
+                .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.default_hive_join_mode.tooltip")))
+                .create(
+                    0,
+                    0,
+                    310,
+                    20,
+                    Component.translatable("hivemind.settings.default_hive_join_mode"),
+                    (btn, value) -> {
+                        this.workingDefaultHiveJoinMode = value;
+                        commitWorldHiveConfig();
+                    }
+                );
+            this.list.addBig(this.defaultHiveJoinModeButton);
+
+            this.defaultHiveMembersBox = new EditBox(
+                this.font,
+                0,
+                0,
+                310,
+                20,
+                Component.translatable("hivemind.settings.default_hive_members")
+            );
+            this.defaultHiveMembersBox.setMaxLength(512);
+            this.defaultHiveMembersBox.setHint(Component.translatable("hivemind.settings.default_hive_members.hint"));
+            this.defaultHiveMembersBox.setTooltip(Tooltip.create(Component.translatable("hivemind.settings.default_hive_members.tooltip")));
+            this.defaultHiveMembersBox.setValue(this.workingDefaultHiveMembers);
+            this.defaultHiveMembersBox.setResponder(val -> {
+                this.workingDefaultHiveMembers = val;
+                this.worldHiveTextDirty = true;
+            });
+            this.list.addBig(this.defaultHiveMembersBox);
+
+            this.allowNoHiveButton = CycleButton.onOffBuilder(this.workingAllowNoHive)
+                .withTooltip(v -> Tooltip.create(Component.translatable("hivemind.settings.allow_no_hive.tooltip")))
+                .create(
+                    0,
+                    0,
+                    310,
+                    20,
+                    Component.translatable("hivemind.settings.allow_no_hive"),
+                    (btn, value) -> {
+                        this.workingAllowNoHive = value;
+                        commitWorldHiveConfig();
+                    }
+                );
+            this.list.addBig(this.allowNoHiveButton);
+
+            this.applyWorldHiveButton = Button.builder(
+                    Component.translatable("hivemind.settings.world_hive.apply"),
+                    btn -> commitWorldHiveConfig()
+                )
+                .width(310)
+                .tooltip(Tooltip.create(Component.translatable("hivemind.settings.world_hive.apply.tooltip")))
+                .build();
+            this.list.addBig(this.applyWorldHiveButton);
+        }
+
         // Section 2: Synced Inventory & Equipment
         this.list.addHeader(Component.translatable("hivemind.settings.section.slots"));
+
+        this.configureSlotsButton = Button.builder(
+                buildConfigureSlotsLabel(s),
+                btn -> {
+                    String targetId = syncedInWorld ? ClientHiveState.getCurrentHiveId() : null;
+                    String targetName = syncedInWorld ? ClientHiveState.getCurrentHiveDisplayName() : null;
+                    ClientHiveActions.openInventorySlotsScreen(this.minecraft, this, targetId, targetName, this.workingSettings);
+                }
+            )
+            .width(310)
+            .tooltip(Tooltip.create(Component.translatable("hivemind.settings.configure_slots.tooltip")))
+            .build();
+        this.list.addBig(this.configureSlotsButton);
 
         MultiLineTextWidget dupWarning = new MultiLineTextWidget(
             Component.translatable("hivemind.settings.slots_duplication_warning").withStyle(ChatFormatting.GRAY),
@@ -613,7 +816,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 showSaveFailure();
             }
         }
-        if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+        if (DevUiHotReload.isActiveScreen(this.minecraft, this)) {
             this.rebuildWidgets();
         }
     }
@@ -731,12 +934,69 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         );
     }
 
+    private void mutateInvitePermission(HiveInvitePermission permission) {
+        applyMutation(
+            cfg -> cfg.withInvitePermission(permission),
+            () -> HiveMindUpdateSettingsPayload.invitePermissionDelta(ClientHiveState.getCurrentHiveId(), permission)
+        );
+    }
+
+    private void commitWorldHiveConfig() {
+        String name = this.defaultHiveNameBox != null ? this.defaultHiveNameBox.getValue() : this.workingDefaultHiveName;
+        String members = this.defaultHiveMembersBox != null ? this.defaultHiveMembersBox.getValue() : this.workingDefaultHiveMembers;
+        String cleanName = HiveMindConfig.sanitizeDefaultHiveName(name);
+        String cleanMembers = HiveMindConfig.sanitizeDefaultHiveMembers(members);
+        this.workingDefaultHiveName = cleanName;
+        this.workingDefaultHiveMembers = cleanMembers;
+        this.worldHiveTextDirty = false;
+        if (this.defaultHiveNameBox != null && !cleanName.equals(this.defaultHiveNameBox.getValue())) {
+            this.defaultHiveNameBox.setValue(cleanName);
+        }
+        if (this.defaultHiveMembersBox != null && !cleanMembers.equals(this.defaultHiveMembersBox.getValue())) {
+            this.defaultHiveMembersBox.setValue(cleanMembers);
+        }
+        if (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced()) {
+            ClientHiveActions.updateWorldHiveConfig(
+                cleanName,
+                this.workingDefaultHiveJoinMode,
+                cleanMembers,
+                this.workingAllowNoHive
+            );
+            return;
+        }
+        if (ClientHiveState.isMultiplayerSession(this.minecraft)) {
+            return;
+        }
+        if (!HiveMindConfig.applyWorldHiveConfig(
+            cleanName,
+            this.workingDefaultHiveJoinMode,
+            cleanMembers,
+            this.workingAllowNoHive
+        )) {
+            showSaveFailure();
+        }
+    }
+
+    private static Component buildConfigureSlotsLabel(HiveSettings settings) {
+        return Component.translatable(
+            "hivemind.settings.configure_slots",
+            settings.syncedInventorySlotCount()
+        );
+    }
+
+    private void updateConfigureSlotsButtonLabel(HiveSettings settings) {
+        if (this.configureSlotsButton != null) {
+            this.configureSlotsButton.setMessage(buildConfigureSlotsLabel(settings));
+        }
+    }
+
     private void applyMutation(
         UnaryOperator<HiveSettings> localOperator,
         Supplier<HiveMindUpdateSettingsPayload> networkDeltaSupplier
     ) {
         HiveSettings next = localOperator.apply(this.workingSettings).sanitized();
         this.workingSettings = next;
+        updateConfigureSlotsButtonLabel(next);
 
         if (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced()) {
             ClientHiveActions.sendSettingsUpdate(networkDeltaSupplier.get());

@@ -24,7 +24,10 @@ public record HiveMindHiveActionPayload(
         INVITE_PLAYER,
         KICK_MEMBER,
         PROMOTE_LEADER,
-        DISBAND
+        DISBAND,
+        REQUEST_JOIN,
+        APPROVE_JOIN_REQUEST,
+        DENY_JOIN_REQUEST
     }
 
     public static final CustomPacketPayload.Type<HiveMindHiveActionPayload> TYPE =

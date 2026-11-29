@@ -93,10 +93,10 @@ public final class InventoryAndAmmoService {
             this.ctx.lastSentInventoryStacks().remove(player.getUUID());
         }
 
-        List<Integer> unsyncingHotbarSlots = new ArrayList<>();
-        for (int slot = 0; slot < PersonalInventoryState.HOTBAR_SIZE; slot++) {
-            if (prevState.isHotbarSlotSynced(slot) && !nextState.isHotbarSlotSynced(slot)) {
-                unsyncingHotbarSlots.add(slot);
+        List<Integer> unsyncingInventorySlots = new ArrayList<>();
+        for (int slot = 0; slot < HiveMind.MAIN_INVENTORY_SIZE; slot++) {
+            if (prevState.isInventorySlotSynced(slot) && !nextState.isInventorySlotSynced(slot)) {
+                unsyncingInventorySlots.add(slot);
             }
         }
         List<EquipmentSlot> unsyncingEquipSlots = new ArrayList<>();
@@ -112,10 +112,10 @@ public final class InventoryAndAmmoService {
             }
         }
 
-        if (!unsyncingHotbarSlots.isEmpty() || !unsyncingEquipSlots.isEmpty()) {
+        if (!unsyncingInventorySlots.isEmpty() || !unsyncingEquipSlots.isEmpty()) {
             HiveMindData data = this.ctx.data();
             List<ItemStack> toDrop = new ArrayList<>();
-            for (int slot : unsyncingHotbarSlots) {
+            for (int slot : unsyncingInventorySlots) {
                 ItemStack stack = hive.getItems().get(slot);
                 if (!stack.isEmpty()) {
                     toDrop.add(stack.copy());

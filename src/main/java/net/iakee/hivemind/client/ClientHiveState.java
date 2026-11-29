@@ -2,6 +2,8 @@ package net.iakee.hivemind.client;
 
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindData;
@@ -67,9 +69,19 @@ public final class ClientHiveState {
         return s != null && s.isCurrentHiveLeader();
     }
 
+    public static boolean isInHive() {
+        HiveMindStateSyncPayload s = state;
+        return s == null || s.inHive();
+    }
+
+    public static boolean isAllowNoHive() {
+        HiveMindStateSyncPayload s = state;
+        return s != null && s.allowNoHive();
+    }
+
     public static boolean isWorldDefault() {
         HiveMindStateSyncPayload s = state;
-        return s == null || s.isWorldDefault();
+        return s == null || (s.inHive() && s.isWorldDefault());
     }
 
     public static boolean canEditSyncedSettings() {
@@ -89,7 +101,7 @@ public final class ClientHiveState {
 
     public static boolean canManageCurrentCustomHive(Minecraft minecraft) {
         HiveMindStateSyncPayload s = state;
-        if (s == null || s.isWorldDefault()) {
+        if (s == null || !s.inHive() || s.isWorldDefault()) {
             return false;
         }
         if (minecraft != null && minecraft.getSingleplayerServer() != null) {
@@ -98,12 +110,38 @@ public final class ClientHiveState {
         return s.isCurrentHiveLeader() || s.isServerAdmin();
     }
 
+    public static boolean canManageJoinRequests(@Nullable Minecraft minecraft) {
+        HiveMindStateSyncPayload s = state;
+        if (s == null || !s.inHive() || s.isWorldDefault()) {
+            return false;
+        }
+        if (minecraft != null && minecraft.getSingleplayerServer() != null) {
+            return true;
+        }
+        return s.canManageJoinRequests() || s.isServerAdmin();
+    }
+
     /**
-     * False while the player sits on an admin-assigned vanilla {@code /team}; only Host/OP may move them out.
+     * False while already solo, or while sitting on an admin-assigned vanilla {@code /team} (only Host/OP may move them out).
+     * Leaving the world default Hive is allowed only when {@link #isAllowNoHive()} is enabled.
      */
     public static boolean canLeaveCurrentHive() {
         HiveMindStateSyncPayload s = state;
-        return s == null || s.isWorldDefault() || s.currentHiveManaged() || s.isServerAdmin();
+        if (s == null) {
+            return true;
+        }
+        if (!s.inHive()) {
+            return false;
+        }
+        if (s.isWorldDefault()) {
+            return s.allowNoHive();
+        }
+        return s.currentHiveManaged() || s.isServerAdmin();
+    }
+
+    public static boolean isLockedInAdminTeam() {
+        HiveMindStateSyncPayload s = state;
+        return s != null && s.inHive() && !s.isWorldDefault() && !s.currentHiveManaged() && !s.isServerAdmin();
     }
 
     /**
@@ -112,7 +150,7 @@ public final class ClientHiveState {
      */
     public static boolean isDepartureDeletingHive() {
         HiveMindStateSyncPayload s = state;
-        return s != null && !s.isWorldDefault() && s.departureDeletesHive();
+        return s != null && s.inHive() && !s.isWorldDefault() && s.departureDeletesHive();
     }
 
     public static boolean isVisitorTutorialToastsEnabled() {
@@ -168,5 +206,37 @@ public final class ClientHiveState {
     public static List<HiveMindStateSyncPayload.PlayerSummary> getInvitablePlayers() {
         HiveMindStateSyncPayload s = state;
         return s != null ? s.invitablePlayers() : List.of();
+    }
+
+    public static String getDefaultHiveName() {
+        HiveMindStateSyncPayload s = state;
+        return s != null ? s.defaultHiveName() : HiveMindConfig.getDefaultHiveName();
+    }
+
+    public static DefaultHiveJoinMode getDefaultHiveJoinMode() {
+        HiveMindStateSyncPayload s = state;
+        return s != null ? s.defaultHiveJoinMode() : HiveMindConfig.getDefaultHiveJoinMode();
+    }
+
+    public static String getDefaultHiveMembers() {
+        HiveMindStateSyncPayload s = state;
+        return s != null ? s.defaultHiveMembers() : HiveMindConfig.getDefaultHiveMembers();
+    }
+
+    public static List<HiveMindStateSyncPayload.JoinRequestSummary> getPendingJoinRequests() {
+        HiveMindStateSyncPayload s = state;
+        return s != null ? s.pendingJoinRequests() : List.of();
+    }
+
+    public static List<String> getOutgoingJoinRequests() {
+        HiveMindStateSyncPayload s = state;
+        return s != null ? s.outgoingJoinRequests() : List.of();
+    }
+
+    public static boolean hasOutgoingJoinRequest(String hiveId) {
+        if (hiveId == null || hiveId.isEmpty()) {
+            return false;
+        }
+        return getOutgoingJoinRequests().contains(hiveId);
     }
 }

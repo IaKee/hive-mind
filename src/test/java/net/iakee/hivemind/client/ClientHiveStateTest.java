@@ -110,5 +110,80 @@ class ClientHiveStateTest {
         ClientHiveState.update(unmanaged);
         assertTrue(ClientHiveState.isSynced());
         assertFalse(ClientHiveState.canLeaveCurrentHive());
+        assertTrue(ClientHiveState.isLockedInAdminTeam());
+    }
+
+    @Test
+    void soloStateAndNonLeaderJoinRequestAuthorityWork() {
+        HiveMindStateSyncPayload solo = new HiveMindStateSyncPayload(
+            HiveMindData.NO_HIVE_ID,
+            "",
+            false,
+            false,
+            null,
+            "",
+            HivePrivacyMode.OPEN,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            "MainHive",
+            net.iakee.hivemind.config.DefaultHiveJoinMode.NOBODY,
+            "",
+            HiveSettings.defaults(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of("team:Gamma")
+        );
+        ClientHiveState.update(solo);
+        assertFalse(ClientHiveState.isInHive());
+        assertFalse(ClientHiveState.isWorldDefault());
+        assertFalse(ClientHiveState.isLockedInAdminTeam());
+        assertFalse(ClientHiveState.canLeaveCurrentHive());
+        assertTrue(ClientHiveState.isAllowNoHive());
+        assertTrue(ClientHiveState.hasOutgoingJoinRequest("team:Gamma"));
+
+        UUID leadUuid = UUID.randomUUID();
+        HiveMindStateSyncPayload memberView = new HiveMindStateSyncPayload(
+            HiveMindData.TEAM_HIVE_PREFIX + "Gamma",
+            "Gamma",
+            true,
+            false,
+            leadUuid,
+            "Leader",
+            HivePrivacyMode.INVITE_ONLY,
+            false,
+            false,
+            false,
+            false,
+            true,
+            true,
+            false,
+            true,
+            true,
+            "world",
+            net.iakee.hivemind.config.DefaultHiveJoinMode.EVERYONE,
+            "",
+            HiveSettings.defaults(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new HiveMindStateSyncPayload.JoinRequestSummary(UUID.randomUUID(), "Seeker", "world")),
+            List.of()
+        );
+        ClientHiveState.update(memberView);
+        assertTrue(ClientHiveState.isInHive());
+        assertFalse(ClientHiveState.canManageCurrentCustomHive(null));
+        assertTrue(ClientHiveState.canManageJoinRequests(null));
+        assertEquals(1, ClientHiveState.getPendingJoinRequests().size());
     }
 }

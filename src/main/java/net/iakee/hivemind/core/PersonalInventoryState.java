@@ -5,6 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.NonNullList;
 import net.minecraft.world.ItemStackWithSlot;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -13,13 +14,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Per-player personal storage for hotbar and equipment slots when sync for those slots is disabled.
+ * Per-player personal storage for inventory (0..35) and equipment slots when sync for those slots is disabled.
  */
 public final class PersonalInventoryState {
     public static final int HOTBAR_SIZE = 9;
+    public static final int INVENTORY_SIZE = Inventory.INVENTORY_SIZE;
 
     public static final Codec<PersonalInventoryState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-        ItemStackWithSlot.CODEC.listOf().optionalFieldOf("hotbar", List.of()).forGetter(PersonalInventoryState::encodeHotbar),
+        ItemStackWithSlot.CODEC.listOf().optionalFieldOf("items", List.of()).forGetter(PersonalInventoryState::encodeItems),
+        ItemStackWithSlot.CODEC.listOf().optionalFieldOf("hotbar", List.of()).forGetter(ignored -> List.of()),
         Codec.unboundedMap(EquipmentSlot.CODEC, ItemStack.CODEC)
             .optionalFieldOf("equipment", Map.of())
             .forGetter(PersonalInventoryState::encodeEquipment),
@@ -27,7 +30,7 @@ public final class PersonalInventoryState {
         Codec.LONG.optionalFieldOf("last_active_game_time", 0L).forGetter(PersonalInventoryState::getLastActiveGameTime)
     ).apply(instance, PersonalInventoryState::fromCodec));
 
-    private final NonNullList<ItemStack> hotbarItems = NonNullList.withSize(HOTBAR_SIZE, ItemStack.EMPTY);
+    private final NonNullList<ItemStack> items = NonNullList.withSize(INVENTORY_SIZE, ItemStack.EMPTY);
     private final EnumMap<EquipmentSlot, ItemStack> equipmentMap = new EnumMap<>(EquipmentSlot.class);
     private long lastActiveEpoch;
     private long lastActiveGameTime;
@@ -36,15 +39,21 @@ public final class PersonalInventoryState {
     }
 
     private static PersonalInventoryState fromCodec(
-        List<ItemStackWithSlot> hotbar,
+        List<ItemStackWithSlot> items,
+        List<ItemStackWithSlot> legacyHotbar,
         Map<EquipmentSlot, ItemStack> equipment,
         long lastActiveEpoch,
         long lastActiveGameTime
     ) {
         PersonalInventoryState state = new PersonalInventoryState();
-        for (ItemStackWithSlot entry : hotbar) {
+        for (ItemStackWithSlot entry : legacyHotbar) {
             if (entry.isValidInContainer(HOTBAR_SIZE)) {
-                state.hotbarItems.set(entry.slot(), entry.stack().copy());
+                state.items.set(entry.slot(), entry.stack().copy());
+            }
+        }
+        for (ItemStackWithSlot entry : items) {
+            if (entry.isValidInContainer(INVENTORY_SIZE)) {
+                state.items.set(entry.slot(), entry.stack().copy());
             }
         }
         equipment.forEach((slot, stack) -> {
@@ -57,10 +66,10 @@ public final class PersonalInventoryState {
         return state;
     }
 
-    private List<ItemStackWithSlot> encodeHotbar() {
+    private List<ItemStackWithSlot> encodeItems() {
         List<ItemStackWithSlot> list = new ArrayList<>();
-        for (int i = 0; i < HOTBAR_SIZE; i++) {
-            ItemStack stack = this.hotbarItems.get(i);
+        for (int i = 0; i < INVENTORY_SIZE; i++) {
+            ItemStack stack = this.items.get(i);
             if (!stack.isEmpty()) {
                 list.add(new ItemStackWithSlot(i, stack.copy()));
             }
@@ -78,8 +87,12 @@ public final class PersonalInventoryState {
         return copy;
     }
 
+    public NonNullList<ItemStack> getItems() {
+        return this.items;
+    }
+
     public NonNullList<ItemStack> getHotbarItems() {
-        return this.hotbarItems;
+        return this.items;
     }
 
     public EnumMap<EquipmentSlot, ItemStack> getEquipmentMap() {
@@ -87,7 +100,7 @@ public final class PersonalInventoryState {
     }
 
     public boolean isEmpty() {
-        for (ItemStack stack : this.hotbarItems) {
+        for (ItemStack stack : this.items) {
             if (!stack.isEmpty()) {
                 return false;
             }

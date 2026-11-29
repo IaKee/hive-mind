@@ -1,6 +1,8 @@
 package net.iakee.hivemind.network;
 
 import net.iakee.hivemind.HiveMindMod;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,11 +17,12 @@ import java.util.UUID;
 
 /**
  * S2C snapshot of all discoverable Hives, current hive details, leader authority flags,
- * pending invitations, and per-hive sharing settings for the receiving player.
+ * pending invitations, incoming/outgoing join requests, world hive defaults, and per-hive sharing settings.
  */
 public record HiveMindStateSyncPayload(
     String currentHiveId,
     String currentHiveDisplayName,
+    boolean inHive,
     boolean isWorldDefault,
     @Nullable UUID currentLeaderUuid,
     String currentLeaderName,
@@ -28,15 +31,72 @@ public record HiveMindStateSyncPayload(
     boolean isServerAdmin,
     boolean isCurrentHiveLeader,
     boolean canEditCurrentHiveSettings,
+    boolean canManageJoinRequests,
     boolean currentHiveManaged,
     boolean departureDeletesHive,
     boolean visitorTutorialToasts,
+    boolean allowNoHive,
+    String defaultHiveName,
+    DefaultHiveJoinMode defaultHiveJoinMode,
+    String defaultHiveMembers,
     HiveSettings currentHiveSettings,
     List<MemberSummary> currentMembers,
     List<HiveSummary> hives,
     List<InviteSummary> pendingInvites,
-    List<PlayerSummary> invitablePlayers
+    List<PlayerSummary> invitablePlayers,
+    List<JoinRequestSummary> pendingJoinRequests,
+    List<String> outgoingJoinRequests
 ) implements CustomPacketPayload {
+    public HiveMindStateSyncPayload(
+        String currentHiveId,
+        String currentHiveDisplayName,
+        boolean isWorldDefault,
+        @Nullable UUID currentLeaderUuid,
+        String currentLeaderName,
+        HivePrivacyMode currentPrivacyMode,
+        boolean currentHasPassword,
+        boolean isServerAdmin,
+        boolean isCurrentHiveLeader,
+        boolean canEditCurrentHiveSettings,
+        boolean currentHiveManaged,
+        boolean departureDeletesHive,
+        boolean visitorTutorialToasts,
+        HiveSettings currentHiveSettings,
+        List<MemberSummary> currentMembers,
+        List<HiveSummary> hives,
+        List<InviteSummary> pendingInvites,
+        List<PlayerSummary> invitablePlayers
+    ) {
+        this(
+            currentHiveId,
+            currentHiveDisplayName,
+            currentHiveId != null && !currentHiveId.isEmpty(),
+            isWorldDefault,
+            currentLeaderUuid,
+            currentLeaderName,
+            currentPrivacyMode,
+            currentHasPassword,
+            isServerAdmin,
+            isCurrentHiveLeader,
+            canEditCurrentHiveSettings,
+            isCurrentHiveLeader || isServerAdmin,
+            currentHiveManaged,
+            departureDeletesHive,
+            visitorTutorialToasts,
+            false,
+            HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
+            DefaultHiveJoinMode.EVERYONE,
+            "",
+            currentHiveSettings,
+            currentMembers,
+            hives,
+            pendingInvites,
+            invitablePlayers,
+            List.of(),
+            List.of()
+        );
+    }
+
     public HiveMindStateSyncPayload(
         String currentHiveId,
         String currentHiveDisplayName,
@@ -108,10 +168,14 @@ public record HiveMindStateSyncPayload(
     public record PlayerSummary(UUID uuid, String name, String currentHiveDisplayName) {
     }
 
+    public record JoinRequestSummary(UUID requesterUuid, String requesterName, String currentHiveDisplayName) {
+    }
+
     private HiveMindStateSyncPayload(FriendlyByteBuf in) {
         this(
             in.readUtf(MAX_TEXT_LENGTH),
             in.readUtf(MAX_TEXT_LENGTH),
+            in.readBoolean(),
             in.readBoolean(),
             in.readBoolean() ? in.readUUID() : null,
             in.readUtf(MAX_TEXT_LENGTH),
@@ -123,17 +187,25 @@ public record HiveMindStateSyncPayload(
             in.readBoolean(),
             in.readBoolean(),
             in.readBoolean(),
+            in.readBoolean(),
+            in.readBoolean(),
+            in.readUtf(MAX_TEXT_LENGTH),
+            DefaultHiveJoinMode.STREAM_CODEC.decode(in),
+            in.readUtf(512),
             HiveSettings.STREAM_CODEC.decode(in),
             readMembers(in),
             readHives(in),
             readInvites(in),
-            readPlayers(in)
+            readPlayers(in),
+            readJoinRequests(in),
+            readOutgoingRequests(in)
         );
     }
 
     private void write(FriendlyByteBuf out) {
         out.writeUtf(clip(this.currentHiveId), MAX_TEXT_LENGTH);
         out.writeUtf(clip(this.currentHiveDisplayName), MAX_TEXT_LENGTH);
+        out.writeBoolean(this.inHive);
         out.writeBoolean(this.isWorldDefault);
         out.writeBoolean(this.currentLeaderUuid != null);
         if (this.currentLeaderUuid != null) {
@@ -145,9 +217,17 @@ public record HiveMindStateSyncPayload(
         out.writeBoolean(this.isServerAdmin);
         out.writeBoolean(this.isCurrentHiveLeader);
         out.writeBoolean(this.canEditCurrentHiveSettings);
+        out.writeBoolean(this.canManageJoinRequests);
         out.writeBoolean(this.currentHiveManaged);
         out.writeBoolean(this.departureDeletesHive);
         out.writeBoolean(this.visitorTutorialToasts);
+        out.writeBoolean(this.allowNoHive);
+        out.writeUtf(clip(HiveMindConfig.sanitizeDefaultHiveName(this.defaultHiveName)), MAX_TEXT_LENGTH);
+        DefaultHiveJoinMode.STREAM_CODEC.encode(
+            out,
+            this.defaultHiveJoinMode != null ? this.defaultHiveJoinMode : DefaultHiveJoinMode.EVERYONE
+        );
+        out.writeUtf(HiveMindConfig.sanitizeDefaultHiveMembers(this.defaultHiveMembers), 512);
         HiveSettings.STREAM_CODEC.encode(out, this.currentHiveSettings != null ? this.currentHiveSettings : HiveSettings.defaults());
 
         writeList(out, this.currentMembers, m -> {
@@ -176,6 +256,12 @@ public record HiveMindStateSyncPayload(
             out.writeUtf(clip(p.name()), MAX_TEXT_LENGTH);
             out.writeUtf(clip(p.currentHiveDisplayName()), MAX_TEXT_LENGTH);
         });
+        writeList(out, this.pendingJoinRequests, req -> {
+            out.writeUUID(req.requesterUuid());
+            out.writeUtf(clip(req.requesterName()), MAX_TEXT_LENGTH);
+            out.writeUtf(clip(req.currentHiveDisplayName()), MAX_TEXT_LENGTH);
+        });
+        writeList(out, this.outgoingJoinRequests, id -> out.writeUtf(clip(id), MAX_TEXT_LENGTH));
     }
 
     private static <T> void writeList(FriendlyByteBuf out, List<T> items, java.util.function.Consumer<T> writer) {
@@ -228,6 +314,24 @@ public record HiveMindStateSyncPayload(
         List<PlayerSummary> list = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             list.add(new PlayerSummary(in.readUUID(), in.readUtf(MAX_TEXT_LENGTH), in.readUtf(MAX_TEXT_LENGTH)));
+        }
+        return List.copyOf(list);
+    }
+
+    private static List<JoinRequestSummary> readJoinRequests(FriendlyByteBuf in) {
+        int count = Math.min(Math.max(0, in.readVarInt()), MAX_LIST_ENTRIES);
+        List<JoinRequestSummary> list = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            list.add(new JoinRequestSummary(in.readUUID(), in.readUtf(MAX_TEXT_LENGTH), in.readUtf(MAX_TEXT_LENGTH)));
+        }
+        return List.copyOf(list);
+    }
+
+    private static List<String> readOutgoingRequests(FriendlyByteBuf in) {
+        int count = Math.min(Math.max(0, in.readVarInt()), MAX_LIST_ENTRIES);
+        List<String> list = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            list.add(in.readUtf(MAX_TEXT_LENGTH));
         }
         return List.copyOf(list);
     }

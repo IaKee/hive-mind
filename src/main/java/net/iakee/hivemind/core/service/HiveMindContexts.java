@@ -382,6 +382,8 @@ public final class HiveMindContexts {
 
         String resolvePlayerHiveId(ServerPlayer player);
 
+        @Nullable String resolvePlayerHiveIdOrNull(ServerPlayer player);
+
         void indexAttachedPlayer(ServerPlayer player, String hiveId);
 
         void unindexAttachedPlayer(ServerPlayer player);
@@ -430,6 +432,8 @@ public final class HiveMindContexts {
 
         Map<UUID, Map<String, PendingInvite>> pendingInvites();
 
+        Map<String, Map<UUID, JoinRequest>> pendingJoinRequests();
+
         TeamLifecycleService teamLifecycle();
 
         InventoryAndAmmoService inventoryAndAmmo();
@@ -447,6 +451,18 @@ public final class HiveMindContexts {
         String hiveId,
         UUID issuerUuid,
         boolean issuedByAdmin,
+        long createdTick,
+        long expiresAtTick
+    ) {
+        public boolean isExpired(long currentTick) {
+            return currentTick >= this.expiresAtTick;
+        }
+    }
+
+    public record JoinRequest(
+        String hiveId,
+        UUID requesterUuid,
+        String requesterName,
         long createdTick,
         long expiresAtTick
     ) {

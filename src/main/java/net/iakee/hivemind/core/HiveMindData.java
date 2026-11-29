@@ -21,13 +21,17 @@ import org.jspecify.annotations.Nullable;
  */
 public final class HiveMindData extends SavedData {
     public static final String DEFAULT_HIVE_ID = "default";
+    public static final String NO_HIVE_ID = "";
     public static final String TEAM_HIVE_PREFIX = "team:";
 
     public static final Codec<HiveMindData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
         HiveMind.CODEC.listOf().optionalFieldOf("hiveminds", List.of()).forGetter(data -> List.copyOf(data.hiveMinds.values())),
         Codec.unboundedMap(Codec.STRING, PersonalInventoryState.CODEC)
             .optionalFieldOf("personal_inventories", Map.of())
-            .forGetter(data -> data.encodePersonalInventories())
+            .forGetter(data -> data.encodePersonalInventories()),
+        Codec.STRING.listOf()
+            .optionalFieldOf("solo_players", List.of())
+            .forGetter(HiveMindData::encodeSoloPlayers)
     ).apply(instance, HiveMindData::new));
 
     public static final SavedDataType<HiveMindData> TYPE = new SavedDataType<>(
@@ -39,11 +43,16 @@ public final class HiveMindData extends SavedData {
 
     private final Map<String, HiveMind> hiveMinds = new HashMap<>();
     private final Map<UUID, PersonalInventoryState> personalInventories = new HashMap<>();
+    private final java.util.Set<UUID> soloPlayers = new java.util.HashSet<>();
 
     public HiveMindData() {
     }
 
-    private HiveMindData(List<HiveMind> loaded, Map<String, PersonalInventoryState> loadedPersonal) {
+    private HiveMindData(
+        List<HiveMind> loaded,
+        Map<String, PersonalInventoryState> loadedPersonal,
+        List<String> loadedSoloPlayers
+    ) {
         for (HiveMind hive : loaded) {
             this.hiveMinds.put(hive.getId(), hive);
         }
@@ -53,6 +62,16 @@ public final class HiveMindData extends SavedData {
             } catch (IllegalArgumentException ignored) {
             }
         });
+        for (String uuidStr : loadedSoloPlayers) {
+            try {
+                this.soloPlayers.add(UUID.fromString(uuidStr));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    private List<String> encodeSoloPlayers() {
+        return this.soloPlayers.stream().map(UUID::toString).sorted().toList();
     }
 
     private Map<String, PersonalInventoryState> encodePersonalInventories() {
@@ -107,5 +126,25 @@ public final class HiveMindData extends SavedData {
         if (this.personalInventories.remove(playerId) != null) {
             this.setDirty();
         }
+    }
+
+    public boolean isSoloPlayer(UUID playerId) {
+        return playerId != null && this.soloPlayers.contains(playerId);
+    }
+
+    public void addSoloPlayer(UUID playerId) {
+        if (playerId != null && this.soloPlayers.add(playerId)) {
+            this.setDirty();
+        }
+    }
+
+    public void removeSoloPlayer(UUID playerId) {
+        if (playerId != null && this.soloPlayers.remove(playerId)) {
+            this.setDirty();
+        }
+    }
+
+    public java.util.Set<UUID> getSoloPlayersView() {
+        return Collections.unmodifiableSet(this.soloPlayers);
     }
 }

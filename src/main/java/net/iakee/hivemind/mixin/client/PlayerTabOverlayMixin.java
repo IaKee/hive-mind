@@ -7,6 +7,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.HiveMindMod;
 import net.iakee.hivemind.client.ClientBondState;
+import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -108,7 +109,8 @@ public abstract class PlayerTabOverlayMixin {
         CallbackInfo ci
     ) {
         boolean singleplayer = this.minecraft.getSingleplayerServer() != null;
-        this.hivemind$active = ClientBondState.isSynced() || singleplayer;
+        this.hivemind$active = (ClientBondState.isSynced() || singleplayer)
+            && !(ClientHiveState.isSynced() && !ClientHiveState.isInHive());
         if (!this.hivemind$active) {
             this.hivemind$bondColumnWidth = 0;
             this.hivemind$extraRowWidth = 0;

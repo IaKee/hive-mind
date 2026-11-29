@@ -3,7 +3,7 @@ package net.iakee.hivemind.mixin.client;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.iakee.hivemind.client.HiveMindSettingsScreen;
+import net.iakee.hivemind.client.DevUiHotReload;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -42,7 +42,7 @@ public abstract class OptionsScreenMixin extends Screen {
         }
         Button.Builder builder = Button.builder(
                 Component.translatable("hivemind.options.button"),
-                btn -> this.minecraft.gui.setScreen(new HiveMindSettingsScreen(this, this.options))
+                btn -> this.minecraft.gui.setScreen(DevUiHotReload.createSettingsScreen(this, this.options))
             )
             .width(308);
         if (this.minecraft.level == null) {

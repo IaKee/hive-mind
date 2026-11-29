@@ -4,6 +4,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
+import net.iakee.hivemind.client.DevUiHotReload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -38,10 +39,16 @@ public abstract class HiveMindScreenBase extends Screen {
     protected int panelHeight = 250;
     protected int panelLeft;
     protected int panelTop;
+    private @Nullable Boolean knownAdminState;
 
     protected HiveMindScreenBase(Component title, @Nullable Screen parent) {
         super(title);
         this.parent = parent;
+        this.knownAdminState = ClientHiveState.isSynced() ? ClientHiveState.isServerAdmin() : null;
+    }
+
+    public @Nullable Screen getParentScreen() {
+        return this.parent;
     }
 
     @Override
@@ -62,7 +69,16 @@ public abstract class HiveMindScreenBase extends Screen {
     protected void handleStateSyncUpdate() {
         if (this.minecraft != null) {
             this.minecraft.execute(() -> {
-                if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+                if (DevUiHotReload.isActiveScreen(this.minecraft, this)) {
+                    if (ClientHiveState.isSynced()) {
+                        boolean nowAdmin = ClientHiveState.isServerAdmin();
+                        if (Boolean.FALSE.equals(this.knownAdminState) && nowAdmin) {
+                            this.knownAdminState = Boolean.TRUE;
+                            this.minecraft.gui.setScreen(null);
+                            return;
+                        }
+                        this.knownAdminState = nowAdmin;
+                    }
                     onHiveStateUpdated();
                 }
             });
@@ -88,14 +104,32 @@ public abstract class HiveMindScreenBase extends Screen {
         return null;
     }
 
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(guiGraphics, mouseX, mouseY, partialTick);
+    protected boolean renderPanelInBackground() {
+        return false;
+    }
+
+    protected void drawPanelFrame(GuiGraphicsExtractor guiGraphics) {
         drawBox(guiGraphics, this.panelLeft, this.panelTop, this.panelWidth, this.panelHeight, COLOR_PANEL_BG, COLOR_PANEL_BORDER);
         guiGraphics.centeredText(this.font, this.title, this.panelLeft + this.panelWidth / 2, this.panelTop + 10, COLOR_TEXT_PRIMARY);
         Component subtitle = getSubtitle();
         if (subtitle != null) {
             guiGraphics.centeredText(this.font, subtitle, this.panelLeft + this.panelWidth / 2, this.panelTop + 23, COLOR_TEXT_MUTED);
+        }
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
+        super.extractBackground(guiGraphics, mouseX, mouseY, partialTick);
+        if (renderPanelInBackground()) {
+            drawPanelFrame(guiGraphics);
+        }
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(guiGraphics, mouseX, mouseY, partialTick);
+        if (!renderPanelInBackground()) {
+            drawPanelFrame(guiGraphics);
         }
     }
 

@@ -52,15 +52,22 @@ public final class HiveMindPasswordScreen extends HiveMindScreenBase {
         this.addRenderableWidget(createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, this.panelTop + 56));
 
         int btnY = this.panelTop + this.panelHeight - 30;
-        int halfW = (innerWidth - 6) / 2;
+        int thirdW = (innerWidth - 12) / 3;
         this.addRenderableWidget(
             Button.builder(Component.translatable("hivemind.gui.join"), btn -> submitJoin())
-                .bounds(x, btnY, halfW, 20)
+                .bounds(x, btnY, thirdW, 20)
                 .build()
         );
+        boolean requested = ClientHiveState.hasOutgoingJoinRequest(this.targetHive.hiveId());
+        Button requestBtn = Button.builder(
+            Component.translatable(requested ? "hivemind.gui.requested_short" : "hivemind.gui.request_short"),
+            btn -> ClientHiveActions.runDeparture(this.minecraft, this, () -> ClientHiveActions.requestJoin(this.targetHive.hiveId()))
+        ).bounds(x + thirdW + 6, btnY, thirdW, 20).build();
+        requestBtn.active = !requested && !ClientHiveState.isLockedInAdminTeam();
+        this.addRenderableWidget(requestBtn);
         this.addRenderableWidget(
             Button.builder(CommonComponents.GUI_CANCEL, btn -> this.onClose())
-                .bounds(x + halfW + 6, btnY, halfW, 20)
+                .bounds(x + (thirdW + 6) * 2, btnY, thirdW, 20)
                 .build()
         );
         this.setInitialFocus(this.passwordBox);
@@ -88,6 +95,7 @@ public final class HiveMindPasswordScreen extends HiveMindScreenBase {
             return;
         }
         this.awaitingJoin = false;
+        this.rebuildWidgets();
     }
 
     @Override

@@ -3,6 +3,8 @@ package net.iakee.hivemind.client;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
@@ -12,6 +14,7 @@ import net.iakee.hivemind.network.HiveMindJoinHivePayload;
 import net.iakee.hivemind.network.HiveMindUpdateHiveMetaPayload;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
 import net.iakee.hivemind.network.HiveMindUpdateVisitorToastsPayload;
+import net.iakee.hivemind.network.HiveMindUpdateWorldHiveConfigPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
@@ -20,7 +23,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.Field;
 import java.net.URI;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -34,10 +41,10 @@ public final class ClientHiveActions {
     }
 
     public static Screen createPrimaryHiveScreen(@Nullable Screen parent) {
-        if (ClientHiveState.isWorldDefault()) {
-            return new net.iakee.hivemind.client.gui.HiveMindGroupListScreen(parent);
-        }
-        return new net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen(parent);
+        Class<? extends Screen> screenClass = (!ClientHiveState.isInHive() || ClientHiveState.isWorldDefault())
+            ? net.iakee.hivemind.client.gui.HiveMindGroupListScreen.class
+            : net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen.class;
+        return DevUiHotReload.createScreen(screenClass, parent);
     }
 
     public static void openPrimaryHiveScreen(Minecraft minecraft, @Nullable Screen parent) {
@@ -52,7 +59,109 @@ public final class ClientHiveActions {
             }
             return;
         }
-        minecraft.gui.setScreen(createPrimaryHiveScreen(parent));
+        Screen effectiveParent = parent;
+        Screen unwrapped = DevUiHotReload.unwrapDelegate(parent);
+        if (unwrapped != null && isSettingsScreen(unwrapped)) {
+            Screen settingsParent = DevUiHotReload.unwrapDelegate(readLastScreen(unwrapped));
+            if (settingsParent != null && isHiveManagementScreen(settingsParent)) {
+                effectiveParent = resolveExternalRoot(settingsParent);
+            }
+        }
+        minecraft.gui.setScreen(createPrimaryHiveScreen(effectiveParent));
+    }
+
+    public static void openSharingRulesScreen(@Nullable Minecraft minecraft, @Nullable Screen fromScreen) {
+        if (minecraft == null) {
+            return;
+        }
+        Screen unwrapped = DevUiHotReload.unwrapDelegate(fromScreen);
+        Screen targetLastScreen = fromScreen;
+        if (unwrapped != null && isHiveManagementScreen(unwrapped)) {
+            Screen hiveParent = DevUiHotReload.unwrapDelegate(readParentScreen(unwrapped));
+            if (hiveParent != null && isSettingsScreen(hiveParent)) {
+                targetLastScreen = resolveExternalRoot(hiveParent);
+            }
+        }
+        minecraft.gui.setScreen(DevUiHotReload.createSettingsScreen(targetLastScreen, minecraft.options));
+    }
+
+    public static void openInventorySlotsScreen(
+        @Nullable Minecraft minecraft,
+        @Nullable Screen parent,
+        @Nullable String targetHiveId,
+        @Nullable String targetHiveDisplayName,
+        @Nullable HiveSettings initialSettings
+    ) {
+        if (minecraft == null) {
+            return;
+        }
+        minecraft.gui.setScreen(
+            DevUiHotReload.createInventorySlotsScreen(parent, targetHiveId, targetHiveDisplayName, initialSettings)
+        );
+    }
+
+    private static @Nullable Screen resolveExternalRoot(@Nullable Screen screen) {
+        Screen cursor = DevUiHotReload.unwrapDelegate(screen);
+        Set<Screen> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        while (cursor != null && visited.add(cursor)) {
+            if (isHiveManagementScreen(cursor)) {
+                cursor = DevUiHotReload.unwrapDelegate(readParentScreen(cursor));
+                continue;
+            }
+            if (isSettingsScreen(cursor)) {
+                cursor = DevUiHotReload.unwrapDelegate(readLastScreen(cursor));
+                continue;
+            }
+            return cursor;
+        }
+        return null;
+    }
+
+    private static boolean isHiveManagementScreen(@Nullable Screen screen) {
+        if (screen == null) {
+            return false;
+        }
+        return screen instanceof net.iakee.hivemind.client.gui.HiveMindScreenBase
+            || screen.getClass().getName().startsWith("net.iakee.hivemind.client.gui.");
+    }
+
+    private static boolean isSettingsScreen(@Nullable Screen screen) {
+        if (screen == null) {
+            return false;
+        }
+        return screen instanceof HiveMindSettingsScreen
+            || HiveMindSettingsScreen.class.getName().equals(screen.getClass().getName());
+    }
+
+    private static @Nullable Screen readParentScreen(Screen screen) {
+        if (screen instanceof net.iakee.hivemind.client.gui.HiveMindScreenBase base) {
+            return base.getParentScreen();
+        }
+        return readScreenField(screen, "parent");
+    }
+
+    private static @Nullable Screen readLastScreen(Screen screen) {
+        if (screen instanceof HiveMindSettingsScreen settings) {
+            return settings.getLastScreen();
+        }
+        return readScreenField(screen, "lastScreen");
+    }
+
+    private static @Nullable Screen readScreenField(Object instance, String fieldName) {
+        Class<?> cls = instance.getClass();
+        while (cls != null && cls != Object.class) {
+            try {
+                Field f = cls.getDeclaredField(fieldName);
+                f.setAccessible(true);
+                Object val = f.get(instance);
+                return val instanceof Screen s ? s : null;
+            } catch (NoSuchFieldException ignored) {
+                cls = cls.getSuperclass();
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     public static net.minecraft.client.gui.components.Button createKofiButton(Screen screen, int x, int y, int width, int height) {
@@ -113,14 +222,29 @@ public final class ClientHiveActions {
     }
 
     /**
-     * Confirms leaving the active Hive, showing the destructive last-member warning when applicable.
+     * Confirms leaving the active Hive, warning before solo item/XP wipe+respawn or last-member Hive deletion.
      */
     public static void confirmLeave(@Nullable Minecraft minecraft, @Nullable Screen returnTo) {
-        if (ClientHiveState.isDepartureDeletingHive()) {
+        String displayName = ClientHiveState.getCurrentHiveDisplayName();
+        boolean leaveToSolo = ClientHiveState.isAllowNoHive();
+        boolean deletesHive = ClientHiveState.isDepartureDeletingHive();
+        if (leaveToSolo) {
+            String messageKey = deletesHive
+                ? "hivemind.gui.confirm.leave_solo_last_member.message"
+                : "hivemind.gui.confirm.leave_solo.message";
+            confirmAction(
+                minecraft,
+                returnTo,
+                Component.translatable("hivemind.gui.confirm.leave_solo.title", displayName),
+                Component.translatable(messageKey, displayName),
+                ClientHiveActions::leaveHive
+            );
+            return;
+        }
+        if (deletesHive) {
             runDeparture(minecraft, returnTo, ClientHiveActions::leaveHive);
             return;
         }
-        String displayName = ClientHiveState.getCurrentHiveDisplayName();
         confirmAction(
             minecraft,
             returnTo,
@@ -221,6 +345,18 @@ public final class ClientHiveActions {
         sendAction(HiveMindHiveActionPayload.Action.DISBAND, null, hiveId);
     }
 
+    public static void requestJoin(String hiveId) {
+        sendAction(HiveMindHiveActionPayload.Action.REQUEST_JOIN, null, hiveId);
+    }
+
+    public static void approveJoinRequest(UUID requesterUuid) {
+        sendAction(HiveMindHiveActionPayload.Action.APPROVE_JOIN_REQUEST, requesterUuid, "");
+    }
+
+    public static void denyJoinRequest(UUID requesterUuid) {
+        sendAction(HiveMindHiveActionPayload.Action.DENY_JOIN_REQUEST, requesterUuid, "");
+    }
+
     public static void updateHiveMeta(String hiveId, HivePrivacyMode mode, boolean changePassword, String newPassword) {
         if (ClientPlayNetworking.canSend(HiveMindUpdateHiveMetaPayload.TYPE)) {
             ClientPlayNetworking.send(new HiveMindUpdateHiveMetaPayload(hiveId, mode, changePassword, newPassword));
@@ -257,6 +393,29 @@ public final class ClientHiveActions {
         HiveMindConfig.MultiMemberScalingMode mode
     ) {
         sendSettingsUpdate(HiveMindUpdateSettingsPayload.scalingModeDelta(targetHiveId, key, mode));
+    }
+
+    public static void updateHiveInvitePermission(String targetHiveId, HiveInvitePermission permission) {
+        sendSettingsUpdate(HiveMindUpdateSettingsPayload.invitePermissionDelta(targetHiveId, permission));
+    }
+
+    public static void updateWorldHiveConfig(
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive
+    ) {
+        if (ClientPlayNetworking.canSend(HiveMindUpdateWorldHiveConfigPayload.TYPE)) {
+            ClientPlayNetworking.send(
+                new HiveMindUpdateWorldHiveConfigPayload(
+                    ClientHiveState.isVisitorTutorialToastsEnabled(),
+                    defaultHiveName,
+                    defaultHiveJoinMode,
+                    defaultHiveMembers,
+                    allowNoHive
+                )
+            );
+        }
     }
 
     public static void updateVisitorTutorialToasts(boolean enabled) {

@@ -44,8 +44,23 @@ public final class HiveMindConfig {
     public static final String KEY_SYNC_BOOTS = "syncBoots";
     public static final String KEY_SYNC_MAIN_HAND = "syncMainHand";
     public static final String KEY_SYNC_OFF_HAND = "syncOffHand";
+    public static final String KEY_SYNCED_INVENTORY_SLOTS = "syncedInventorySlots";
     public static final String KEY_SHARED_STORAGE = "sharedStorage";
+
+    public static final int INVENTORY_SLOT_COUNT = 36;
+    public static final int HOTBAR_SLOT_COUNT = 9;
+    public static final long HOTBAR_SLOT_MASK = (1L << HOTBAR_SLOT_COUNT) - 1L;
+    public static final long ALL_INVENTORY_SLOTS_MASK = (1L << INVENTORY_SLOT_COUNT) - 1L;
+    public static final long MAIN_INVENTORY_SLOT_MASK = ALL_INVENTORY_SLOTS_MASK ^ HOTBAR_SLOT_MASK;
+    public static final String KEY_INVITE_PERMISSION = "invitePermission";
     public static final String KEY_VISITOR_TUTORIAL_TOASTS = "visitorTutorialToasts";
+    public static final String KEY_DEFAULT_HIVE_NAME = "defaultHiveName";
+    public static final String KEY_DEFAULT_HIVE_JOIN_MODE = "defaultHiveJoinMode";
+    public static final String KEY_DEFAULT_HIVE_MEMBERS = "defaultHiveMembers";
+    public static final String KEY_ALLOW_NO_HIVE = "allowNoHive";
+
+    public static final String DEFAULT_WORLD_HIVE_NAME = "world";
+    public static final int MAX_DEFAULT_HIVE_NAME_LENGTH = 32;
 
     public static final float MIN_HUNGER_WEIGHT = 0.0F;
     public static final float MAX_HUNGER_WEIGHT = 100.0F;
@@ -177,7 +192,7 @@ public final class HiveMindConfig {
     }
 
     public record SlotSyncState(
-        boolean syncHotbar,
+        long syncedInventorySlotsMask,
         boolean syncMainHand,
         boolean syncOffHand,
         boolean syncHelmet,
@@ -185,18 +200,54 @@ public final class HiveMindConfig {
         boolean syncLeggings,
         boolean syncBoots
     ) {
-        public static final SlotSyncState DEFAULTS = new SlotSyncState(true, false, false, true, true, true, true);
-        public static final SlotSyncState ALL_SYNCED = new SlotSyncState(true, true, true, true, true, true, true);
+        public static final SlotSyncState DEFAULTS = new SlotSyncState(ALL_INVENTORY_SLOTS_MASK, false, false, true, true, true, true);
+        public static final SlotSyncState ALL_SYNCED = new SlotSyncState(ALL_INVENTORY_SLOTS_MASK, true, true, true, true, true, true);
+
+        public SlotSyncState {
+            syncedInventorySlotsMask &= ALL_INVENTORY_SLOTS_MASK;
+        }
+
+        public SlotSyncState(
+            boolean syncHotbar,
+            boolean syncMainHand,
+            boolean syncOffHand,
+            boolean syncHelmet,
+            boolean syncChestplate,
+            boolean syncLeggings,
+            boolean syncBoots
+        ) {
+            this(
+                syncHotbar ? ALL_INVENTORY_SLOTS_MASK : MAIN_INVENTORY_SLOT_MASK,
+                syncMainHand,
+                syncOffHand,
+                syncHelmet,
+                syncChestplate,
+                syncLeggings,
+                syncBoots
+            );
+        }
+
+        public boolean syncHotbar() {
+            return (this.syncedInventorySlotsMask & HOTBAR_SLOT_MASK) != 0L;
+        }
+
+        public boolean isAnyHotbarSlotSynced() {
+            return (this.syncedInventorySlotsMask & HOTBAR_SLOT_MASK) != 0L;
+        }
 
         public boolean isMainHandSynced() {
-            return this.syncHotbar && this.syncMainHand;
+            return this.syncMainHand && isAnyHotbarSlotSynced();
+        }
+
+        public boolean isInventorySlotSynced(int slot) {
+            if (slot < 0 || slot >= INVENTORY_SLOT_COUNT) {
+                return true;
+            }
+            return (this.syncedInventorySlotsMask & (1L << slot)) != 0L;
         }
 
         public boolean isHotbarSlotSynced(int slot) {
-            if (slot < 0 || slot >= 9) {
-                return true;
-            }
-            return this.syncHotbar;
+            return isInventorySlotSynced(slot);
         }
 
         public boolean isEquipmentSlotSynced(EquipmentSlot slot) {
@@ -211,15 +262,44 @@ public final class HiveMindConfig {
             };
         }
 
+        public SlotSyncState withInventorySlotSynced(int slot, boolean enabled) {
+            if (slot < 0 || slot >= INVENTORY_SLOT_COUNT) {
+                return this;
+            }
+            long bit = 1L << slot;
+            long nextMask = enabled
+                ? (this.syncedInventorySlotsMask | bit)
+                : (this.syncedInventorySlotsMask & ~bit);
+            return new SlotSyncState(nextMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+        }
+
+        public SlotSyncState withHotbarSynced(boolean enabled) {
+            long nextMask = enabled
+                ? (this.syncedInventorySlotsMask | HOTBAR_SLOT_MASK)
+                : (this.syncedInventorySlotsMask & ~HOTBAR_SLOT_MASK);
+            return new SlotSyncState(nextMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+        }
+
+        public SlotSyncState withMainInventorySynced(boolean enabled) {
+            long nextMask = enabled
+                ? (this.syncedInventorySlotsMask | MAIN_INVENTORY_SLOT_MASK)
+                : (this.syncedInventorySlotsMask & ~MAIN_INVENTORY_SLOT_MASK);
+            return new SlotSyncState(nextMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+        }
+
+        public SlotSyncState withSyncedInventorySlotsMask(long mask) {
+            return new SlotSyncState(mask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+        }
+
         public SlotSyncState withSetting(String key, boolean enabled) {
             return switch (key) {
-                case KEY_SYNC_HOTBAR -> new SlotSyncState(enabled, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
-                case KEY_SYNC_MAIN_HAND -> new SlotSyncState(this.syncHotbar, enabled, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
-                case KEY_SYNC_OFF_HAND -> new SlotSyncState(this.syncHotbar, this.syncMainHand, enabled, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
-                case KEY_SYNC_HELMET -> new SlotSyncState(this.syncHotbar, this.syncMainHand, this.syncOffHand, enabled, this.syncChestplate, this.syncLeggings, this.syncBoots);
-                case KEY_SYNC_CHESTPLATE -> new SlotSyncState(this.syncHotbar, this.syncMainHand, this.syncOffHand, this.syncHelmet, enabled, this.syncLeggings, this.syncBoots);
-                case KEY_SYNC_LEGGINGS -> new SlotSyncState(this.syncHotbar, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, enabled, this.syncBoots);
-                case KEY_SYNC_BOOTS -> new SlotSyncState(this.syncHotbar, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, enabled);
+                case KEY_SYNC_HOTBAR -> withHotbarSynced(enabled);
+                case KEY_SYNC_MAIN_HAND -> new SlotSyncState(this.syncedInventorySlotsMask, enabled, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+                case KEY_SYNC_OFF_HAND -> new SlotSyncState(this.syncedInventorySlotsMask, this.syncMainHand, enabled, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots);
+                case KEY_SYNC_HELMET -> new SlotSyncState(this.syncedInventorySlotsMask, this.syncMainHand, this.syncOffHand, enabled, this.syncChestplate, this.syncLeggings, this.syncBoots);
+                case KEY_SYNC_CHESTPLATE -> new SlotSyncState(this.syncedInventorySlotsMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, enabled, this.syncLeggings, this.syncBoots);
+                case KEY_SYNC_LEGGINGS -> new SlotSyncState(this.syncedInventorySlotsMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, enabled, this.syncBoots);
+                case KEY_SYNC_BOOTS -> new SlotSyncState(this.syncedInventorySlotsMask, this.syncMainHand, this.syncOffHand, this.syncHelmet, this.syncChestplate, this.syncLeggings, enabled);
                 default -> this;
             };
         }
@@ -297,6 +377,106 @@ public final class HiveMindConfig {
 
     public static boolean setVisitorTutorialToasts(boolean enabled) {
         return DEFAULT_STORE.setVisitorTutorialToasts(enabled);
+    }
+
+    public static String getDefaultHiveName() {
+        return DEFAULT_STORE.getDefaultHiveName();
+    }
+
+    public static boolean setDefaultHiveName(String name) {
+        return DEFAULT_STORE.setDefaultHiveName(name);
+    }
+
+    public static DefaultHiveJoinMode getDefaultHiveJoinMode() {
+        return DEFAULT_STORE.getDefaultHiveJoinMode();
+    }
+
+    public static boolean setDefaultHiveJoinMode(DefaultHiveJoinMode mode) {
+        return DEFAULT_STORE.setDefaultHiveJoinMode(mode);
+    }
+
+    public static String getDefaultHiveMembers() {
+        return DEFAULT_STORE.getDefaultHiveMembers();
+    }
+
+    public static boolean setDefaultHiveMembers(String members) {
+        return DEFAULT_STORE.setDefaultHiveMembers(members);
+    }
+
+    public static boolean isAllowNoHive() {
+        return isAllowNoHiveEnabled();
+    }
+
+    public static boolean isAllowNoHiveEnabled() {
+        return DEFAULT_STORE.isAllowNoHiveEnabled();
+    }
+
+    public static boolean setAllowNoHive(boolean enabled) {
+        return DEFAULT_STORE.setAllowNoHive(enabled);
+    }
+
+    public static boolean applyWorldHiveConfig(
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive
+    ) {
+        return applyWorldHiveConfig(
+            isVisitorTutorialToastsEnabled(),
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive
+        );
+    }
+
+    public static boolean applyWorldHiveConfig(
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive
+    ) {
+        return DEFAULT_STORE.applyWorldHiveConfig(
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive
+        );
+    }
+
+    public static boolean isPlayerInDefaultHiveRoster(java.util.UUID playerUuid, @Nullable String playerName) {
+        return DEFAULT_STORE.isPlayerInDefaultHiveRoster(playerUuid, playerName);
+    }
+
+    public static String sanitizeDefaultHiveName(@Nullable String raw) {
+        if (raw == null) {
+            return DEFAULT_WORLD_HIVE_NAME;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return DEFAULT_WORLD_HIVE_NAME;
+        }
+        return trimmed.length() > MAX_DEFAULT_HIVE_NAME_LENGTH
+            ? trimmed.substring(0, MAX_DEFAULT_HIVE_NAME_LENGTH)
+            : trimmed;
+    }
+
+    public static String sanitizeDefaultHiveMembers(@Nullable String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() > 512 ? trimmed.substring(0, 512) : trimmed;
+    }
+
+    public static HiveInvitePermission getInvitePermission() {
+        return DEFAULT_STORE.toHiveSettings().invitePermission();
+    }
+
+    public static boolean setInvitePermission(HiveInvitePermission permission) {
+        return DEFAULT_STORE.setInvitePermission(permission);
     }
 
     public static boolean isSharedKnockbackEnabled() {
@@ -563,6 +743,21 @@ public final class HiveMindConfig {
         return DEFAULT_STORE.getSlotSyncState();
     }
 
+    public static long getSyncedInventorySlotsMask() {
+        return DEFAULT_STORE.toHiveSettings().syncedInventorySlotsMask();
+    }
+
+    public static boolean setSyncedInventorySlotsMask(long mask) {
+        return DEFAULT_STORE.setSyncedInventorySlotsMask(mask);
+    }
+
+    public static boolean setSlotSyncStateWithTransition(
+        SlotSyncState slotSync,
+        @Nullable Consumer<SlotSyncState> beforeCommit
+    ) {
+        return DEFAULT_STORE.setSlotSyncStateWithTransition(slotSync, beforeCommit);
+    }
+
     public static HiveSettings toHiveSettings() {
         return DEFAULT_STORE.toHiveSettings();
     }
@@ -581,6 +776,10 @@ public final class HiveMindConfig {
 
     public static boolean isMainHandSynced() {
         return DEFAULT_STORE.toHiveSettings().isMainHandSynced();
+    }
+
+    public static boolean isInventorySlotSynced(int slot) {
+        return DEFAULT_STORE.toHiveSettings().isInventorySlotSynced(slot);
     }
 
     public static boolean isHotbarSlotSynced(int slot) {

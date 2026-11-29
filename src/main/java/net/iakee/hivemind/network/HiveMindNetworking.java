@@ -42,6 +42,7 @@ public final class HiveMindNetworking {
         PayloadTypeRegistry.clientboundPlay().register(HiveMindOnboardingPayload.TYPE, HiveMindOnboardingPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindStateSyncPayload.TYPE, HiveMindStateSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindSharedStoragePayload.TYPE, HiveMindSharedStoragePayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HiveMindOpenSlotGridPayload.TYPE, HiveMindOpenSlotGridPayload.STREAM_CODEC);
 
         PayloadTypeRegistry.serverboundPlay().register(HiveMindCaveSoundPayload.TYPE, HiveMindCaveSoundPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindCreateHivePayload.TYPE, HiveMindCreateHivePayload.STREAM_CODEC);
@@ -50,6 +51,7 @@ public final class HiveMindNetworking {
         PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateHiveMetaPayload.TYPE, HiveMindUpdateHiveMetaPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateSettingsPayload.TYPE, HiveMindUpdateSettingsPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateVisitorToastsPayload.TYPE, HiveMindUpdateVisitorToastsPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HiveMindUpdateWorldHiveConfigPayload.TYPE, HiveMindUpdateWorldHiveConfigPayload.STREAM_CODEC);
 
         ServerPlayNetworking.registerGlobalReceiver(
             HiveMindCaveSoundPayload.TYPE,
@@ -108,6 +110,13 @@ public final class HiveMindNetworking {
             (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateVisitorToasts(
                 context.player(),
                 payload.enabled()
+            ))
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+            HiveMindUpdateWorldHiveConfigPayload.TYPE,
+            (payload, context) -> context.server().execute(() -> HiveMindManager.handleUpdateWorldHiveConfig(
+                context.player(),
+                payload
             ))
         );
 
@@ -256,6 +265,15 @@ public final class HiveMindNetworking {
             testFeedObserver.accept(recipient, payload);
         }
         if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindSharedStoragePayload.TYPE)) {
+            ServerPlayNetworking.send(recipient, payload);
+        }
+    }
+
+    public static void sendOpenSlotGrid(ServerPlayer recipient, HiveMindOpenSlotGridPayload payload) {
+        if (testFeedObserver != null) {
+            testFeedObserver.accept(recipient, payload);
+        }
+        if (recipient.connection != null && ServerPlayNetworking.canSend(recipient, HiveMindOpenSlotGridPayload.TYPE)) {
             ServerPlayNetworking.send(recipient, payload);
         }
     }

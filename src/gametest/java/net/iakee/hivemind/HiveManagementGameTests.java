@@ -1,6 +1,9 @@
 package net.iakee.hivemind;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.iakee.hivemind.command.HiveMindCommand;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
@@ -571,6 +574,13 @@ public final class HiveManagementGameTests {
             HiveMindManager.handleJoinHive(successor, hiveId, "");
             helper.assertTrue(hiveId.equals(HiveMindManager.getHiveId(successor)), "Successor must join InviteHive");
             HiveMindManager.handleUpdateHiveMeta(leader, hiveId, HivePrivacyMode.INVITE_ONLY, false, "");
+            HiveMindManager.handleUpdateSettings(
+                leader,
+                new HiveMindUpdateSettingsPayload(
+                    hiveId,
+                    HiveSettings.defaults().withInvitePermission(HiveInvitePermission.LEADER_ONLY)
+                )
+            );
             HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
             helper.assertTrue(coordinator != null, "Coordinator must exist");
 
@@ -740,6 +750,306 @@ public final class HiveManagementGameTests {
             HiveMindManager.onConfigChanged(server);
             cleanupPlayers(server, leader);
             var team = server.getScoreboard().getPlayerTeam("CmdHive");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(hiveId);
+        }
+    }
+
+    @GameTest
+    public void defaultWorldHiveJoinModesAndSoloLeaveWipesEverything(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        String prevName = HiveMindConfig.getDefaultHiveName();
+        DefaultHiveJoinMode prevMode = HiveMindConfig.getDefaultHiveJoinMode();
+        String prevMembers = HiveMindConfig.getDefaultHiveMembers();
+        boolean prevAllowNoHive = HiveMindConfig.isAllowNoHiveEnabled();
+
+        ServerPlayer allowed = null;
+        ServerPlayer excluded = null;
+        try {
+            HiveMindConfig.applyWorldHiveConfig(
+                HiveMindConfig.isVisitorTutorialToastsEnabled(),
+                "SpawnWorld",
+                DefaultHiveJoinMode.SELECTED,
+                "AllowedGuy",
+                true
+            );
+            HiveMindManager.onConfigChanged(server);
+
+            allowed = spawnTestPlayer(server, level, "AllowedGuy");
+            excluded = spawnTestPlayer(server, level, "ExcludedGuy");
+
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+            helper.assertTrue(
+                HiveMindData.DEFAULT_HIVE_ID.equals(coordinator.resolvePlayerHiveIdOrNull(allowed)),
+                "Selected player must start inside default world hive"
+            );
+            helper.assertTrue(
+                coordinator.resolvePlayerHiveIdOrNull(excluded) == null,
+                "Player missing from SELECTED default roster must start outside all hives (solo)"
+            );
+            helper.assertTrue(
+                "SpawnWorld".equals(coordinator.hiveManagement().buildStateSyncPayload(allowed).defaultHiveName()),
+                "Configured default world hive display name must be synced"
+            );
+
+            // Give items, armor, ender chest stack, and XP to AllowedGuy, then leave to solo
+            allowed.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 12));
+            allowed.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            allowed.getEnderChestInventory().setItem(0, new ItemStack(Items.EMERALD, 5));
+            allowed.giveExperienceLevels(10);
+
+            HiveMindManager.handleHiveAction(
+                allowed,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.LEAVE, null, "")
+            );
+
+            helper.assertTrue(
+                coordinator.resolvePlayerHiveIdOrNull(allowed) == null,
+                "Leaving with allowNoHive=true must leave player outside all hives"
+            );
+            helper.assertTrue(allowed.getInventory().isEmpty(), "Solo leave must wipe all inventory and armor items");
+            helper.assertTrue(allowed.getEnderChestInventory().isEmpty(), "Solo leave must wipe Ender Chest");
+            helper.assertTrue(allowed.experienceLevel == 0 && allowed.totalExperience == 0, "Solo leave must wipe all XP");
+
+            helper.succeed();
+        } finally {
+            HiveMindConfig.applyWorldHiveConfig(
+                HiveMindConfig.isVisitorTutorialToastsEnabled(),
+                prevName,
+                prevMode,
+                prevMembers,
+                prevAllowNoHive
+            );
+            HiveMindManager.onConfigChanged(server);
+            if (allowed != null) {
+                HiveMindData.get(server).removeSoloPlayer(allowed.getUUID());
+            }
+            if (excluded != null) {
+                HiveMindData.get(server).removeSoloPlayer(excluded.getUUID());
+            }
+            cleanupPlayers(server, allowed, excluded);
+        }
+    }
+
+    @GameTest
+    public void nonOpJoinRequestsAndInvitePermissionsWorkAcrossModes(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer leader = spawnTestPlayer(server, level, "ReqLead");
+        ServerPlayer member = spawnTestPlayer(server, level, "ReqMember");
+        ServerPlayer seeker = spawnTestPlayer(server, level, "ReqSeeker");
+        ServerPlayer thirdParty = spawnTestPlayer(server, level, "ReqThird");
+        String hiveId = HiveMindData.TEAM_HIVE_PREFIX + "ReqHive";
+
+        try {
+            HiveMindManager.handleCreateHive(leader, "ReqHive", HivePrivacyMode.OPEN, "");
+            HiveMindManager.handleJoinHive(member, hiveId, "");
+            HiveMindManager.handleUpdateHiveMeta(leader, hiveId, HivePrivacyMode.INVITE_ONLY, false, "");
+
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+
+            // Default ANY_MEMBER: non-OP seeker requests join; non-leader member sees and approves request!
+            HiveMindManager.handleHiveAction(
+                seeker,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.REQUEST_JOIN, null, hiveId)
+            );
+            HiveMindStateSyncPayload memberView = coordinator.hiveManagement().buildStateSyncPayload(member);
+            helper.assertTrue(
+                memberView.canManageJoinRequests() && memberView.pendingJoinRequests().size() == 1,
+                "Under default ANY_MEMBER, non-leader member must see incoming join request"
+            );
+            HiveMindManager.handleHiveAction(
+                member,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.APPROVE_JOIN_REQUEST, seeker.getUUID(), "")
+            );
+            helper.assertTrue(hiveId.equals(HiveMindManager.getHiveId(seeker)), "Non-leader approval must admit requester");
+
+            // Switch to LEADER_ONLY: non-leader member can neither approve nor invite
+            HiveMindManager.handleUpdateSettings(
+                leader,
+                new HiveMindUpdateSettingsPayload(
+                    hiveId,
+                    HiveSettings.defaults().withInvitePermission(HiveInvitePermission.LEADER_ONLY)
+                )
+            );
+            HiveMindManager.handleHiveAction(
+                thirdParty,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.REQUEST_JOIN, null, hiveId)
+            );
+            HiveMindManager.handleHiveAction(
+                member,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.APPROVE_JOIN_REQUEST, thirdParty.getUUID(), "")
+            );
+            helper.assertFalse(
+                hiveId.equals(HiveMindManager.getHiveId(thirdParty)),
+                "Under LEADER_ONLY, non-leader approval must be rejected"
+            );
+            HiveMindManager.handleHiveAction(
+                leader,
+                new HiveMindHiveActionPayload(HiveMindHiveActionPayload.Action.APPROVE_JOIN_REQUEST, thirdParty.getUUID(), "")
+            );
+            helper.assertTrue(hiveId.equals(HiveMindManager.getHiveId(thirdParty)), "Under LEADER_ONLY, leader approval must work");
+
+            // Switch to ADMIN_ONLY: even non-OP leader loses invite permission
+            HiveMindManager.handleUpdateSettings(
+                leader,
+                new HiveMindUpdateSettingsPayload(
+                    hiveId,
+                    HiveSettings.defaults().withInvitePermission(HiveInvitePermission.ADMIN_ONLY)
+                )
+            );
+            helper.assertFalse(
+                coordinator.hiveManagement().buildStateSyncPayload(leader).canManageJoinRequests(),
+                "Under ADMIN_ONLY, non-OP leader must not manage join requests"
+            );
+
+            helper.succeed();
+        } finally {
+            cleanupPlayers(server, leader, member, seeker, thirdParty);
+            var team = server.getScoreboard().getPlayerTeam("ReqHive");
+            if (team != null) {
+                server.getScoreboard().removePlayerTeam(team);
+            }
+            HiveMindData.get(server).removeHive(hiveId);
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            if (coordinator != null) {
+                coordinator.pendingInvites().clear();
+                coordinator.pendingJoinRequests().clear();
+            }
+        }
+    }
+
+    @GameTest
+    public void dynamicOpChangeImmediatelyTriggersStateSync(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer candidate = spawnTestPlayer(server, level, "OpCandidate");
+
+        try {
+            HiveMindCoordinator coordinator = HiveMindCoordinator.getIfPresent(server);
+            helper.assertTrue(coordinator != null, "Coordinator must exist");
+            helper.assertFalse(
+                coordinator.hiveManagement().buildStateSyncPayload(candidate).isServerAdmin(),
+                "Non-OP player must initially report isServerAdmin=false"
+            );
+
+            // Clear pending queue first
+            coordinator.hiveManagement().onEndServerTick(server.overworld().getGameTime());
+
+            server.getPlayerList().op(candidate.nameAndId());
+            helper.assertTrue(
+                coordinator.hiveManagement().buildStateSyncPayload(candidate).isServerAdmin(),
+                "PlayerList.op must immediately flip synced isServerAdmin=true"
+            );
+
+            server.getPlayerList().deop(candidate.nameAndId());
+            helper.assertFalse(
+                coordinator.hiveManagement().buildStateSyncPayload(candidate).isServerAdmin(),
+                "PlayerList.deop must immediately flip synced isServerAdmin=false"
+            );
+            helper.succeed();
+        } finally {
+            server.getPlayerList().deop(candidate.nameAndId());
+            cleanupPlayers(server, candidate);
+        }
+    }
+
+    @GameTest
+    public void perSlotInventoryCommandAndSlotRoutingWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer admin = spawnTestPlayer(server, level, "SlotAdmin");
+        ServerPlayer peer = spawnTestPlayer(server, level, "SlotPeer");
+        String hiveId = HiveMindData.TEAM_HIVE_PREFIX + "SlotHive";
+
+        try {
+            server.getPlayerList().op(admin.nameAndId());
+            HiveMindManager.handleCreateHive(admin, "SlotHive", HivePrivacyMode.OPEN, "");
+            HiveMindManager.handleJoinHive(peer, hiveId, "");
+
+            HiveMindData data = HiveMindData.get(server);
+            HiveMind hive = data.getIfPresent(hiveId);
+            helper.assertTrue(hive != null, "Custom SlotHive must exist");
+
+            // Baseline: all 36 slots shared across admin and peer
+            admin.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 2));
+            admin.getInventory().setItem(9, new ItemStack(Items.EMERALD, 3));
+            admin.getInventory().setItem(35, new ItemStack(Items.GOLD_INGOT, 4));
+            helper.assertTrue(peer.getInventory().getItem(0).is(Items.DIAMOND), "Slot 0 must be shared initially");
+            helper.assertTrue(peer.getInventory().getItem(9).is(Items.EMERALD), "Slot 9 must be shared initially");
+            helper.assertTrue(peer.getInventory().getItem(35).is(Items.GOLD_INGOT), "Slot 35 must be shared initially");
+
+            // Unshare slot 9 only via command
+            server.getCommands().performPrefixedCommand(
+                admin.createCommandSourceStack().withSuppressedOutput(),
+                "hivemind settings hive \"team:SlotHive\" slots slot 9 false"
+            );
+            HiveSettings afterUnshare = data.getIfPresent(hiveId).effectiveSettings();
+            helper.assertFalse(afterUnshare.isInventorySlotSynced(9), "Slot 9 must be unshared after command");
+            helper.assertTrue(afterUnshare.isInventorySlotSynced(0), "Slot 0 must stay shared");
+            helper.assertTrue(afterUnshare.isInventorySlotSynced(10), "Slot 10 must stay shared");
+            helper.assertTrue(afterUnshare.isInventorySlotSynced(35), "Slot 35 must stay shared");
+            helper.assertTrue(admin.getInventory().getItem(9).isEmpty(), "Canonical slot 9 must clear when unshared");
+            helper.assertTrue(peer.getInventory().getItem(9).isEmpty(), "Peer slot 9 must clear when unshared");
+
+            // Slot 9 now stores completely independent personal stacks, while slot 18 remains shared
+            admin.getInventory().setItem(9, new ItemStack(Items.APPLE, 5));
+            peer.getInventory().setItem(9, new ItemStack(Items.STICK, 7));
+            helper.assertTrue(admin.getInventory().getItem(9).is(Items.APPLE), "Admin personal slot 9 must keep APPLE");
+            helper.assertTrue(peer.getInventory().getItem(9).is(Items.STICK), "Peer personal slot 9 must keep STICK");
+
+            admin.getInventory().setItem(18, new ItemStack(Items.IRON_INGOT, 6));
+            helper.assertTrue(peer.getInventory().getItem(18).is(Items.IRON_INGOT), "Shared slot 18 must mirror across hive");
+
+            // Row, preset, and set commands
+            server.getCommands().performPrefixedCommand(
+                admin.createCommandSourceStack().withSuppressedOutput(),
+                "hivemind settings hive \"team:SlotHive\" slots row main false"
+            );
+            helper.assertTrue(
+                data.getIfPresent(hiveId).effectiveSettings().syncedInventorySlotsMask() == HiveMindConfig.HOTBAR_SLOT_MASK,
+                "row main false must leave only hotbar slots 0..8 synced"
+            );
+
+            server.getCommands().performPrefixedCommand(
+                admin.createCommandSourceStack().withSuppressedOutput(),
+                "hivemind settings hive \"team:SlotHive\" slots set 0-3,9-17,35"
+            );
+            helper.assertTrue(
+                data.getIfPresent(hiveId).effectiveSettings().syncedInventorySlotsMask() == HiveSettings.parseSlotMask("0-3,9-17,35"),
+                "slots set spec must update bitmask accurately"
+            );
+
+            server.getCommands().performPrefixedCommand(
+                admin.createCommandSourceStack().withSuppressedOutput(),
+                "hivemind settings hive \"team:SlotHive\" slots preset all"
+            );
+            helper.assertTrue(
+                data.getIfPresent(hiveId).effectiveSettings().syncedInventorySlotsMask() == HiveMindConfig.ALL_INVENTORY_SLOTS_MASK,
+                "preset all must re-enable all 36 slots"
+            );
+
+            // Command 'slots ui' must execute cleanly for OP
+            server.getCommands().performPrefixedCommand(
+                admin.createCommandSourceStack().withSuppressedOutput(),
+                "hivemind settings hive \"team:SlotHive\" slots ui"
+            );
+            // Non-OP peer must be rejected on /hivemind settings
+            helper.assertFalse(
+                HiveMindCommand.canUseCommands(peer),
+                "Non-OP member must not pass HiveMindCommand permission check"
+            );
+
+            helper.succeed();
+        } finally {
+            server.getPlayerList().deop(admin.nameAndId());
+            cleanupPlayers(server, admin, peer);
+            var team = server.getScoreboard().getPlayerTeam("SlotHive");
             if (team != null) {
                 server.getScoreboard().removePlayerTeam(team);
             }

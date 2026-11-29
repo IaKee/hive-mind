@@ -20,6 +20,10 @@ class HiveSettingsTest {
         assertFalse(defaults.isMainHandSynced());
         assertFalse(defaults.isEquipmentSlotSynced(EquipmentSlot.MAINHAND));
         assertFalse(defaults.isEquipmentSlotSynced(EquipmentSlot.OFFHAND));
+        assertEquals(HiveInvitePermission.ANY_MEMBER, defaults.invitePermission());
+
+        HiveSettings leaderOnly = defaults.withInvitePermission(HiveInvitePermission.LEADER_ONLY);
+        assertEquals(HiveInvitePermission.LEADER_ONLY, leaderOnly.invitePermission());
 
         HiveSettings mainHandOn = defaults.withBooleanSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, true).sanitized();
         assertTrue(mainHandOn.isMainHandSynced());
@@ -47,5 +51,42 @@ class HiveSettingsTest {
         assertTrue(reCoupled.isHotbarSlotSynced(0));
         assertTrue(reCoupled.isMainHandSynced());
         assertTrue(reCoupled.isEquipmentSlotSynced(EquipmentSlot.MAINHAND));
+
+        HiveSettings masked = HiveSettings.defaults()
+            .withInventorySlotSynced(9, false)
+            .withInventorySlotSynced(35, false)
+            .withInventorySlotSynced(0, false);
+        assertFalse(masked.isInventorySlotSynced(0));
+        assertTrue(masked.isInventorySlotSynced(1));
+        assertFalse(masked.isInventorySlotSynced(9));
+        assertTrue(masked.isInventorySlotSynced(10));
+        assertFalse(masked.isInventorySlotSynced(35));
+        assertEquals(33, masked.syncedInventorySlotCount());
+
+        HiveSettings hotbarOff = masked.withHotbarSynced(false);
+        for (int i = 0; i < HiveMindConfig.HOTBAR_SLOT_COUNT; i++) {
+            assertFalse(hotbarOff.isInventorySlotSynced(i));
+        }
+        assertFalse(hotbarOff.isHotbarSlotSynced(1));
+        assertFalse(hotbarOff.isMainHandSynced());
+
+        HiveSettings mainOff = hotbarOff.withMainInventorySynced(false);
+        assertEquals(0L, mainOff.syncedInventorySlotsMask());
+        assertEquals("none", HiveSettings.formatSlotMask(0L));
+        assertEquals("0-35", HiveSettings.formatSlotMask(HiveMindConfig.ALL_INVENTORY_SLOTS_MASK));
+        assertEquals("0-8", HiveSettings.formatSlotMask(HiveMindConfig.HOTBAR_SLOT_MASK));
+        assertEquals("9-35", HiveSettings.formatSlotMask(HiveMindConfig.MAIN_INVENTORY_SLOT_MASK));
+
+        long parsedRange = HiveSettings.parseSlotMask("0-3,9-17,35");
+        assertEquals("0-3,9-17,35", HiveSettings.formatSlotMask(parsedRange));
+        assertEquals(HiveMindConfig.ALL_INVENTORY_SLOTS_MASK, HiveSettings.parseSlotMask("all"));
+        assertEquals(0L, HiveSettings.parseSlotMask("none"));
+        assertEquals(HiveMindConfig.HOTBAR_SLOT_MASK, HiveSettings.parseSlotMask("hotbar"));
+        assertEquals(HiveMindConfig.MAIN_INVENTORY_SLOT_MASK, HiveSettings.parseSlotMask("main"));
+        assertEquals(0x205L, HiveSettings.parseSlotMask("0x205"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("36"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("5-2"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("invalid"));
     }
 }

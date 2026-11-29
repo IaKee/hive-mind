@@ -4,7 +4,6 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
-import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
@@ -31,6 +30,9 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
     private GroupList listWidget;
     private boolean lastCanViewActive;
     private boolean lastCanLeave;
+    private boolean lastIsAdmin;
+    private boolean lastInHive;
+    private boolean lastAllowNoHive;
     private double savedScrollAmount = 0.0D;
     private @Nullable String pendingTargetHiveId = null;
     private boolean pendingFromInvite = false;
@@ -41,6 +43,9 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
 
     @Override
     protected Component getSubtitle() {
+        if (!ClientHiveState.isInHive()) {
+            return Component.translatable("hivemind.gui.groups.current_solo");
+        }
         return Component.translatable("hivemind.gui.groups.current", ClientHiveState.getCurrentHiveDisplayName());
     }
 
@@ -68,6 +73,9 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
         int halfW = (innerWidth - 6) / 2;
 
         this.lastCanLeave = ClientHiveState.canLeaveCurrentHive();
+        this.lastIsAdmin = ClientHiveState.isServerAdmin();
+        this.lastInHive = ClientHiveState.isInHive();
+        this.lastAllowNoHive = ClientHiveState.isAllowNoHive();
         Button createBtn = Button.builder(
                 Component.translatable("hivemind.gui.create_hive"),
                 btn -> this.minecraft.gui.setScreen(new HiveMindCreateHiveScreen(this, this.parent))
@@ -84,7 +92,7 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
             ).bounds(this.panelLeft + 8 + halfW + 6, btnY1, halfW, 20).build()
             : Button.builder(
                 Component.translatable("hivemind.gui.sharing_settings"),
-                btn -> this.minecraft.gui.setScreen(new HiveMindSettingsScreen(this, this.minecraft.options))
+                btn -> ClientHiveActions.openSharingRulesScreen(this.minecraft, this)
             ).bounds(this.panelLeft + 8 + halfW + 6, btnY1, halfW, 20).build();
         this.addRenderableWidget(secondTopBtn);
 
@@ -117,7 +125,7 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
                 this.minecraft.gui.setScreen(new HiveMindActiveGroupScreen(this.parent));
                 return;
             }
-            boolean clearPending = !ClientHiveState.canLeaveCurrentHive();
+            boolean clearPending = ClientHiveState.isLockedInAdminTeam();
             if (!clearPending && this.pendingFromInvite) {
                 clearPending = ClientHiveState.getPendingInvites().stream().noneMatch(inv -> inv.hiveId().equals(target));
             } else if (!clearPending) {
@@ -130,7 +138,15 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
         }
         boolean canViewActive = !ClientHiveState.isWorldDefault();
         boolean canLeave = ClientHiveState.canLeaveCurrentHive();
-        if (canViewActive != this.lastCanViewActive || canLeave != this.lastCanLeave || this.listWidget == null) {
+        boolean isAdmin = ClientHiveState.isServerAdmin();
+        boolean inHive = ClientHiveState.isInHive();
+        boolean allowNoHive = ClientHiveState.isAllowNoHive();
+        if (canViewActive != this.lastCanViewActive
+            || canLeave != this.lastCanLeave
+            || isAdmin != this.lastIsAdmin
+            || inHive != this.lastInHive
+            || allowNoHive != this.lastAllowNoHive
+            || this.listWidget == null) {
             this.rebuildWidgets();
             return;
         }
@@ -143,7 +159,7 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
      * Players on an admin-assigned vanilla team cannot move themselves out of it (the server rejects it too).
      */
     private static void lockIfAdminAssigned(Button button) {
-        if (!ClientHiveState.canLeaveCurrentHive()) {
+        if (ClientHiveState.isLockedInAdminTeam()) {
             button.active = false;
             button.setTooltip(Tooltip.create(Component.translatable("hivemind.gui.locked_by_admin.tooltip")));
         }
@@ -259,6 +275,15 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
                         )
                     ).bounds(0, 0, 68, 20).build();
                 }
+                if (ClientHiveState.isAllowNoHive()) {
+                    return Button.builder(
+                        Component.translatable("hivemind.gui.leave_short"),
+                        btn -> ClientHiveActions.confirmLeave(
+                            HiveMindGroupListScreen.this.minecraft,
+                            HiveMindGroupListScreen.this
+                        )
+                    ).bounds(0, 0, 68, 20).build();
+                }
                 Button activeBtn = Button.builder(Component.translatable("hivemind.gui.active_badge"), btn -> {})
                     .bounds(0, 0, 68, 20)
                     .build();
@@ -271,11 +296,21 @@ public final class HiveMindGroupListScreen extends HiveMindScreenBase {
             boolean isAdmin = ClientHiveState.isServerAdmin();
 
             if (!isAdmin && !isInvited && this.hive.privacyMode() == HivePrivacyMode.INVITE_ONLY) {
-                Button lockedBtn = Button.builder(Component.translatable("hivemind.gui.privacy.invite_short"), btn -> {})
-                    .bounds(0, 0, 68, 20)
-                    .build();
-                lockedBtn.active = false;
-                return lockedBtn;
+                boolean requested = ClientHiveState.hasOutgoingJoinRequest(this.hive.hiveId());
+                Button requestBtn = Button.builder(
+                    Component.translatable(requested ? "hivemind.gui.requested_short" : "hivemind.gui.request_short"),
+                    btn -> ClientHiveActions.runDeparture(
+                        HiveMindGroupListScreen.this.minecraft,
+                        HiveMindGroupListScreen.this,
+                        () -> ClientHiveActions.requestJoin(this.hive.hiveId())
+                    )
+                ).bounds(0, 0, 68, 20).build();
+                if (requested) {
+                    requestBtn.active = false;
+                } else {
+                    lockIfAdminAssigned(requestBtn);
+                }
+                return requestBtn;
             }
             if (!isAdmin && !isInvited && this.hive.privacyMode() == HivePrivacyMode.PASSWORD) {
                 Button passwordBtn = Button.builder(

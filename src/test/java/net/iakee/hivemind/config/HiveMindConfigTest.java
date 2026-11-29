@@ -235,4 +235,52 @@ class HiveMindConfigTest {
         ));
         assertNotEquals(snap1, storeA.toHiveSettings());
     }
+
+    @Test
+    void worldHiveConfigAndInvitePermissionPersistAndFilterRoster() {
+        Path configPath = this.tempDir.resolve("world-hive.properties");
+        HiveMindConfigStore writer = new HiveMindConfigStore(configPath);
+        assertEquals(HiveMindConfig.DEFAULT_WORLD_HIVE_NAME, writer.getDefaultHiveName());
+        assertEquals(DefaultHiveJoinMode.EVERYONE, writer.getDefaultHiveJoinMode());
+        assertFalse(writer.isAllowNoHiveEnabled());
+        assertEquals(HiveInvitePermission.ANY_MEMBER, writer.toHiveSettings().invitePermission());
+
+        assertTrue(writer.applyWorldHiveConfig(false, "Lobby", DefaultHiveJoinMode.SELECTED, "Alice, Bob", true));
+        assertTrue(writer.setInvitePermission(HiveInvitePermission.LEADER_ONLY));
+
+        HiveMindConfigStore reader = new HiveMindConfigStore(configPath);
+        HiveMindConfig.ReloadResult reloaded = reader.loadFromPath(configPath, false, null);
+        assertEquals(HiveMindConfig.ReloadStatus.LOADED, reloaded.status());
+        assertEquals("Lobby", reader.getDefaultHiveName());
+        assertEquals(DefaultHiveJoinMode.SELECTED, reader.getDefaultHiveJoinMode());
+        assertEquals("Alice, Bob", reader.getDefaultHiveMembers());
+        assertTrue(reader.isAllowNoHiveEnabled());
+        assertEquals(HiveInvitePermission.LEADER_ONLY, reader.toHiveSettings().invitePermission());
+        assertTrue(reader.isPlayerInDefaultHiveRoster(java.util.UUID.randomUUID(), "alice"));
+        assertFalse(reader.isPlayerInDefaultHiveRoster(java.util.UUID.randomUUID(), "Charlie"));
+    }
+
+    @org.junit.jupiter.api.Test
+    void syncedInventorySlotsMaskPersistsAndFallsBackToSyncHotbar() throws java.io.IOException {
+        java.nio.file.Path configPath = tempDir.resolve("slot-mask.properties");
+        HiveMindConfigStore store = new HiveMindConfigStore(configPath);
+        long customMask = HiveSettings.parseSlotMask("0-2,9-11,35");
+        store.setSyncedInventorySlotsMask(customMask);
+
+        HiveMindConfigStore reloaded = new HiveMindConfigStore(configPath);
+        assertEquals(HiveMindConfig.ReloadStatus.LOADED, reloaded.loadFromPath(configPath, false, null).status());
+        HiveSettings reloadedSettings = reloaded.toHiveSettings();
+        assertEquals(customMask, reloadedSettings.syncedInventorySlotsMask());
+        assertTrue(reloadedSettings.isInventorySlotSynced(0));
+        assertFalse(reloadedSettings.isInventorySlotSynced(3));
+        assertTrue(reloadedSettings.isInventorySlotSynced(9));
+        assertTrue(reloadedSettings.isInventorySlotSynced(35));
+
+        // Legacy properties without syncedInventorySlots should derive mask from syncHotbar=false -> 9-35
+        java.nio.file.Path legacyPath = tempDir.resolve("legacy-slots.properties");
+        java.nio.file.Files.writeString(legacyPath, "syncHotbar=false\n");
+        HiveMindConfigStore legacyReader = new HiveMindConfigStore(legacyPath);
+        assertEquals(HiveMindConfig.ReloadStatus.LOADED, legacyReader.loadFromPath(legacyPath, false, null).status());
+        assertEquals(HiveMindConfig.MAIN_INVENTORY_SLOT_MASK, legacyReader.toHiveSettings().syncedInventorySlotsMask());
+    }
 }

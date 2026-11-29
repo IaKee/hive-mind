@@ -801,7 +801,7 @@ public class PersistenceAndConfigGameTests {
                 "Non-OP visitor must NOT receive the Hive Commands onboarding toast");
             List<Component> soloChats = drainSystemChatMessages(solo.channel());
             helper.assertTrue(
-                soloChats.stream().anyMatch(c -> c.getString().contains("85%") && c.getString().contains("default")),
+                soloChats.stream().anyMatch(c -> c.getString().contains("85%") && c.getString().contains(HiveMindConfig.getDefaultHiveName())),
                 "Solo join chat summary must include hive name and affinity"
             );
 

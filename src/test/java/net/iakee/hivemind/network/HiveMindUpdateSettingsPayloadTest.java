@@ -94,6 +94,63 @@ class HiveMindUpdateSettingsPayloadTest {
         assertFalse(decoded.enabled());
     }
 
+    @Test
+    void invitePermissionAndWorldHiveConfigPayloadsRoundTrip() {
+        HiveMindUpdateSettingsPayload permDelta = roundTrip(
+            HiveMindUpdateSettingsPayload.invitePermissionDelta(
+                "team:Alpha",
+                net.iakee.hivemind.config.HiveInvitePermission.ADMIN_ONLY
+            )
+        );
+        HiveSettings updated = permDelta.applyTo(HiveSettings.defaults());
+        assertEquals(net.iakee.hivemind.config.HiveInvitePermission.ADMIN_ONLY, updated.invitePermission());
+
+        HiveMindUpdateWorldHiveConfigPayload worldCfg = new HiveMindUpdateWorldHiveConfigPayload(
+            false,
+            "SpawnHive",
+            net.iakee.hivemind.config.DefaultHiveJoinMode.SELECTED,
+            "Alex, Steve",
+            true
+        );
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindUpdateWorldHiveConfigPayload.STREAM_CODEC.encode(buf, worldCfg);
+        HiveMindUpdateWorldHiveConfigPayload decodedCfg = HiveMindUpdateWorldHiveConfigPayload.STREAM_CODEC.decode(buf);
+        assertFalse(decodedCfg.visitorTutorialToasts());
+        assertEquals("SpawnHive", decodedCfg.defaultHiveName());
+        assertEquals(net.iakee.hivemind.config.DefaultHiveJoinMode.SELECTED, decodedCfg.defaultHiveJoinMode());
+        assertEquals("Alex, Steve", decodedCfg.defaultHiveMembers());
+        assertTrue(decodedCfg.allowNoHive());
+
+        long customMask = net.iakee.hivemind.config.HiveSettings.parseSlotMask("0-4,18-26");
+        net.iakee.hivemind.config.HiveMindConfig.SlotSyncState slotState = new net.iakee.hivemind.config.HiveMindConfig.SlotSyncState(
+            customMask, false, true, true, false, true, false
+        );
+        HiveMindUpdateSettingsPayload slotSyncPayload = HiveMindUpdateSettingsPayload.slotSyncDelta("custom-1", slotState);
+        HiveMindUpdateSettingsPayload decodedSlotSync = roundTrip(slotSyncPayload);
+        assertEquals(HiveMindUpdateSettingsPayload.Operation.SET_SLOT_SYNC, decodedSlotSync.operation());
+        assertEquals("custom-1", decodedSlotSync.targetHiveId());
+        assertEquals(customMask, decodedSlotSync.settings().syncedInventorySlotsMask());
+        assertTrue(decodedSlotSync.settings().syncHelmet());
+        assertFalse(decodedSlotSync.settings().syncChestplate());
+
+        net.iakee.hivemind.config.HiveSettings targetSettings = net.iakee.hivemind.config.HiveSettings.defaults();
+        net.iakee.hivemind.config.HiveSettings merged = decodedSlotSync.applyTo(targetSettings);
+        assertEquals(customMask, merged.syncedInventorySlotsMask());
+        assertFalse(merged.syncMainHand());
+        assertTrue(merged.syncHelmet());
+        assertFalse(merged.syncChestplate());
+
+        net.iakee.hivemind.network.HiveMindOpenSlotGridPayload openGridPayload =
+            new net.iakee.hivemind.network.HiveMindOpenSlotGridPayload("custom-1", "Builders", merged);
+        FriendlyByteBuf gridBuf = new FriendlyByteBuf(Unpooled.buffer());
+        net.iakee.hivemind.network.HiveMindOpenSlotGridPayload.STREAM_CODEC.encode(gridBuf, openGridPayload);
+        net.iakee.hivemind.network.HiveMindOpenSlotGridPayload decodedGrid =
+            net.iakee.hivemind.network.HiveMindOpenSlotGridPayload.STREAM_CODEC.decode(gridBuf);
+        assertEquals("custom-1", decodedGrid.targetHiveId());
+        assertEquals("Builders", decodedGrid.targetHiveDisplayName());
+        assertEquals(customMask, decodedGrid.settings().syncedInventorySlotsMask());
+    }
+
     private static HiveMindUpdateSettingsPayload roundTrip(HiveMindUpdateSettingsPayload payload) {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         HiveMindUpdateSettingsPayload.STREAM_CODEC.encode(buf, payload);

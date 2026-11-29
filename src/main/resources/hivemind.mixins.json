@@ -26,6 +26,7 @@
 		"MobMixin",
 		"PlayerAdvancementsMixin",
 		"PlayerEnderChestContainerMixin",
+		"PlayerListMixin",
 		"PlayerMixin",
 		"PortalProcessorMixin",
 		"ServerExplosionMixin",

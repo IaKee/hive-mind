@@ -97,6 +97,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     private final ThreadLocal<List<Boolean>> itemBreakHandledStack = ThreadLocal.withInitial(ArrayList::new);
     private final Map<UUID, Long> lastCaveSoundGameTimes = new HashMap<>();
     private final Map<UUID, Map<String, PendingInvite>> pendingInvites = new HashMap<>();
+    private final Map<String, Map<UUID, JoinRequest>> pendingJoinRequests = new HashMap<>();
 
     private final TeamLifecycleService teamLifecycleService;
     private final HiveCleanupService hiveCleanupService;
@@ -199,6 +200,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
         this.itemBreakHandledStack.remove();
         this.lastCaveSoundGameTimes.clear();
         this.pendingInvites.clear();
+        this.pendingJoinRequests.clear();
         this.hiveManagementService.resetTransientState();
         this.sharedStorageService.resetTransientState();
     }
@@ -304,8 +306,20 @@ public final class HiveMindCoordinator implements HiveMindContext {
 
     @Override
     public String resolvePlayerHiveId(ServerPlayer player) {
+        String resolved = resolvePlayerHiveIdOrNull(player);
+        return resolved != null ? resolved : HiveMindData.NO_HIVE_ID;
+    }
+
+    @Override
+    public @Nullable String resolvePlayerHiveIdOrNull(ServerPlayer player) {
         PlayerTeam team = player.getTeam();
-        return team != null ? HiveMindData.TEAM_HIVE_PREFIX + team.getName() : HiveMindData.DEFAULT_HIVE_ID;
+        if (team != null) {
+            return HiveMindData.TEAM_HIVE_PREFIX + team.getName();
+        }
+        if (this.data().isSoloPlayer(player.getUUID())) {
+            return null;
+        }
+        return HiveMindData.DEFAULT_HIVE_ID;
     }
 
     @Override
@@ -404,6 +418,7 @@ public final class HiveMindCoordinator implements HiveMindContext {
     @Override public List<Boolean> itemBreakHandledStack() { return this.itemBreakHandledStack.get(); }
     @Override public Map<UUID, Long> lastCaveSoundGameTimes() { return this.lastCaveSoundGameTimes; }
     @Override public Map<UUID, Map<String, PendingInvite>> pendingInvites() { return this.pendingInvites; }
+    @Override public Map<String, Map<UUID, JoinRequest>> pendingJoinRequests() { return this.pendingJoinRequests; }
 
     @Override public TeamLifecycleService teamLifecycle() { return this.teamLifecycleService; }
     @Override public HiveCleanupService hiveCleanup() { return this.hiveCleanupService; }

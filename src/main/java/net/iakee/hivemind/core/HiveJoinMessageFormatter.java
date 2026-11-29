@@ -37,7 +37,15 @@ public final class HiveJoinMessageFormatter {
         List<String> otherOnlineMemberNames,
         int affinityPercent
     ) {
-        String hiveName = displayHiveName(hiveId);
+        return buildJoinSummaryMessageWithName(displayHiveName(hiveId), otherOnlineMemberNames, affinityPercent);
+    }
+
+    public static Component buildJoinSummaryMessageWithName(
+        String hiveName,
+        List<String> otherOnlineMemberNames,
+        int affinityPercent
+    ) {
+        String safeHiveName = (hiveName == null || hiveName.isBlank()) ? HiveMindData.DEFAULT_HIVE_ID : hiveName;
         List<String> sorted = new ArrayList<>();
         if (otherOnlineMemberNames != null) {
             for (String name : otherOnlineMemberNames) {
@@ -49,12 +57,12 @@ public final class HiveJoinMessageFormatter {
         sorted.sort(String.CASE_INSENSITIVE_ORDER);
 
         if (sorted.isEmpty()) {
-            return HiveMindLang.translatable("hivemind.join.solo", hiveName, affinityPercent)
+            return HiveMindLang.translatable("hivemind.join.solo", safeHiveName, affinityPercent)
                 .withStyle(ChatFormatting.GRAY);
         }
 
         Component membersComponent = formatMemberListWithTruncation(sorted);
-        return HiveMindLang.translatable("hivemind.join.with_members", hiveName, membersComponent, affinityPercent)
+        return HiveMindLang.translatable("hivemind.join.with_members", safeHiveName, membersComponent, affinityPercent)
             .withStyle(ChatFormatting.GRAY);
     }
 

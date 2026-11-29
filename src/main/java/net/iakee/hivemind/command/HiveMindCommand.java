@@ -9,6 +9,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
+import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindData;
@@ -16,6 +18,8 @@ import net.iakee.hivemind.core.HiveMindLang;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.core.service.HiveCleanupService;
 import net.iakee.hivemind.core.service.HiveManagementService;
+import net.iakee.hivemind.network.HiveMindNetworking;
+import net.iakee.hivemind.network.HiveMindOpenSlotGridPayload;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -112,6 +116,10 @@ public final class HiveMindCommand {
             .requires(HiveMindCommand::canEditSettings)
             .executes(context -> executeSettingsStatus(context, null))
             .then(boolSetting(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, false))
+            .then(allowNoHiveSetting())
+            .then(defaultHiveNameSetting())
+            .then(defaultHiveJoinModeSetting())
+            .then(defaultHiveMembersSetting())
             .then(Commands.literal("reload").executes(HiveMindCommand::executeReloadSettings))
             .then(Commands.literal("hive").then(hiveArg));
         attachPerHiveSettingNodes(settingsRoot, false);
@@ -178,7 +186,9 @@ public final class HiveMindCommand {
             .then(boolSetting(HiveMindConfig.KEY_SYNC_BOOTS, perHive))
             .then(boolSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, perHive))
             .then(boolSetting(HiveMindConfig.KEY_SYNC_OFF_HAND, perHive))
+            .then(slotsSetting(perHive))
             .then(boolSetting(HiveMindConfig.KEY_SHARED_STORAGE, perHive))
+            .then(invitePermissionSetting(perHive))
             .then(
                 Commands.literal("hungerWeight")
                     .executes(context -> executeSettingQuery(context, perHive))
@@ -209,6 +219,220 @@ public final class HiveMindCommand {
                         ).executes(context -> executeSetAffinity(context, perHive))
                     )
             );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> slotsSetting(boolean perHive) {
+        return Commands.literal("slots")
+            .executes(context -> executeSlotsStatus(context, perHive))
+            .then(Commands.literal("ui").executes(context -> executeOpenSlotsUi(context, perHive)))
+            .then(
+                Commands.literal("set")
+                    .then(
+                        Commands.argument("spec", StringArgumentType.greedyString())
+                            .executes(context -> executeSetSlotsSpec(context, perHive))
+                    )
+            )
+            .then(
+                Commands.literal("slot")
+                    .then(
+                        Commands.argument("index", IntegerArgumentType.integer(0, HiveMindConfig.INVENTORY_SLOT_COUNT - 1))
+                            .then(
+                                Commands.argument("enabled", BoolArgumentType.bool())
+                                    .executes(context -> executeSetSingleSlot(context, perHive))
+                            )
+                    )
+            )
+            .then(
+                Commands.literal("range")
+                    .then(
+                        Commands.argument("from", IntegerArgumentType.integer(0, HiveMindConfig.INVENTORY_SLOT_COUNT - 1))
+                            .then(
+                                Commands.argument("to", IntegerArgumentType.integer(0, HiveMindConfig.INVENTORY_SLOT_COUNT - 1))
+                                    .then(
+                                        Commands.argument("enabled", BoolArgumentType.bool())
+                                            .executes(context -> executeSetSlotRange(context, perHive))
+                                    )
+                            )
+                    )
+            )
+            .then(
+                Commands.literal("row")
+                    .then(slotRowSubcommand("hotbar", 0, 8, perHive))
+                    .then(slotRowSubcommand("row1", 9, 17, perHive))
+                    .then(slotRowSubcommand("row2", 18, 26, perHive))
+                    .then(slotRowSubcommand("row3", 27, 35, perHive))
+                    .then(slotRowSubcommand("main", 9, 35, perHive))
+            )
+            .then(
+                Commands.literal("preset")
+                    .then(slotPresetSubcommand("all", HiveMindConfig.ALL_INVENTORY_SLOTS_MASK, perHive))
+                    .then(slotPresetSubcommand("hotbar-only", HiveMindConfig.HOTBAR_SLOT_MASK, perHive))
+                    .then(slotPresetSubcommand("main-only", HiveMindConfig.MAIN_INVENTORY_SLOT_MASK, perHive))
+                    .then(slotPresetSubcommand("none", 0L, perHive))
+            );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> slotRowSubcommand(
+        String literal,
+        int from,
+        int to,
+        boolean perHive
+    ) {
+        return Commands.literal(literal)
+            .then(
+                Commands.argument("enabled", BoolArgumentType.bool())
+                    .executes(context -> applySlotMaskMutation(
+                        context,
+                        perHive,
+                        mask -> applyRangeToMask(mask, from, to, BoolArgumentType.getBool(context, "enabled"))
+                    ))
+            );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> slotPresetSubcommand(
+        String literal,
+        long targetMask,
+        boolean perHive
+    ) {
+        return Commands.literal(literal)
+            .executes(context -> applySlotMaskMutation(context, perHive, ignored -> targetMask));
+    }
+
+    private static int executeSlotsStatus(CommandContext<CommandSourceStack> context, boolean perHive) {
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
+        }
+        MinecraftServer server = context.getSource().getServer();
+        HiveSettings settings = HiveMindManager.getEffectiveSettingsForHive(server, targetHiveId);
+        String hiveLabel = HiveManagementService.displayName(targetHiveId);
+        String maskText = HiveSettings.formatSlotMask(settings.syncedInventorySlotsMask());
+        int count = settings.syncedInventorySlotCount();
+        context.getSource().sendSuccess(
+            () -> HiveMindLang.localizeForSource(
+                HiveMindLang.translatable(
+                    "hivemind.command.slots_status",
+                    hiveLabel,
+                    maskText,
+                    count,
+                    HiveMindLang.translatable(settings.syncMainHand() ? "hivemind.command.on" : "hivemind.command.off"),
+                    HiveMindLang.translatable(settings.syncOffHand() ? "hivemind.command.on" : "hivemind.command.off"),
+                    HiveMindLang.translatable(settings.syncHelmet() ? "hivemind.command.on" : "hivemind.command.off"),
+                    HiveMindLang.translatable(settings.syncChestplate() ? "hivemind.command.on" : "hivemind.command.off"),
+                    HiveMindLang.translatable(settings.syncLeggings() ? "hivemind.command.on" : "hivemind.command.off"),
+                    HiveMindLang.translatable(settings.syncBoots() ? "hivemind.command.on" : "hivemind.command.off")
+                ),
+                context.getSource()
+            ),
+            false
+        );
+        return 1;
+    }
+
+    private static int executeOpenSlotsUi(CommandContext<CommandSourceStack> context, boolean perHive) throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
+        }
+        MinecraftServer server = context.getSource().getServer();
+        HiveSettings settings = HiveMindManager.getEffectiveSettingsForHive(server, targetHiveId);
+        String displayName = HiveManagementService.displayName(targetHiveId);
+        HiveMindNetworking.sendOpenSlotGrid(
+            player,
+            new HiveMindOpenSlotGridPayload(targetHiveId, displayName, settings)
+        );
+        return 1;
+    }
+
+    private static int executeSetSlotsSpec(CommandContext<CommandSourceStack> context, boolean perHive) {
+        String rawSpec = StringArgumentType.getString(context, "spec");
+        final long parsedMask;
+        try {
+            parsedMask = HiveSettings.parseSlotMask(rawSpec);
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(
+                HiveMindLang.localizeForSource(
+                    HiveMindLang.translatable("hivemind.command.slots_invalid_spec", rawSpec),
+                    context.getSource()
+                )
+            );
+            return 0;
+        }
+        return applySlotMaskMutation(context, perHive, ignored -> parsedMask);
+    }
+
+    private static int executeSetSingleSlot(CommandContext<CommandSourceStack> context, boolean perHive) {
+        int index = IntegerArgumentType.getInteger(context, "index");
+        boolean enabled = BoolArgumentType.getBool(context, "enabled");
+        return applySlotMaskMutation(context, perHive, mask -> {
+            long bit = 1L << index;
+            return enabled ? (mask | bit) : (mask & ~bit);
+        });
+    }
+
+    private static int executeSetSlotRange(CommandContext<CommandSourceStack> context, boolean perHive) {
+        int from = IntegerArgumentType.getInteger(context, "from");
+        int to = IntegerArgumentType.getInteger(context, "to");
+        boolean enabled = BoolArgumentType.getBool(context, "enabled");
+        int start = Math.min(from, to);
+        int end = Math.max(from, to);
+        return applySlotMaskMutation(context, perHive, mask -> applyRangeToMask(mask, start, end, enabled));
+    }
+
+    private static long applyRangeToMask(long currentMask, int from, int to, boolean enabled) {
+        long rangeMask = 0L;
+        for (int s = from; s <= to; s++) {
+            rangeMask |= (1L << s);
+        }
+        return enabled ? (currentMask | rangeMask) : (currentMask & ~rangeMask);
+    }
+
+    private static int applySlotMaskMutation(
+        CommandContext<CommandSourceStack> context,
+        boolean perHive,
+        java.util.function.LongUnaryOperator maskOperator
+    ) {
+        String targetHiveId = resolveCommandTargetHive(context, perHive);
+        if (targetHiveId == null) {
+            return 0;
+        }
+        MinecraftServer server = context.getSource().getServer();
+        ServerPlayer initiator = commandInitiator(context);
+        HiveSettings updated;
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+            HiveSettings current = HiveMindConfig.toHiveSettings();
+            long nextMask = maskOperator.applyAsLong(current.syncedInventorySlotsMask()) & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK;
+            HiveMindConfig.SlotSyncState nextSlots = current.slotSyncState().withSyncedInventorySlotsMask(nextMask);
+            boolean persisted = HiveMindManager.applySlotSyncState(server, initiator, nextSlots);
+            if (!persisted) {
+                return reportSaveFailure(context);
+            }
+            updated = HiveMindConfig.toHiveSettings();
+        } else {
+            updated = HiveMindManager.updateHiveSettingsFromCommand(
+                server,
+                initiator,
+                targetHiveId,
+                settings -> {
+                    long nextMask = maskOperator.applyAsLong(settings.syncedInventorySlotsMask()) & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK;
+                    return settings.withSyncedInventorySlotsMask(nextMask);
+                }
+            );
+            if (updated == null) {
+                return reportHiveNotFound(context);
+            }
+        }
+        String maskText = HiveSettings.formatSlotMask(updated.syncedInventorySlotsMask())
+            + " (" + updated.syncedInventorySlotCount() + "/36)";
+        sendSettingUpdated(
+            context,
+            perHive ? targetHiveId : null,
+            HiveMindConfig.KEY_SYNCED_INVENTORY_SLOTS,
+            Component.literal(maskText),
+            false
+        );
+        return 1;
     }
 
     private static int executeSettingQuery(CommandContext<CommandSourceStack> context, boolean perHive) {
@@ -435,6 +659,205 @@ public final class HiveMindCommand {
         return 1;
     }
 
+    private static LiteralArgumentBuilder<CommandSourceStack> invitePermissionSetting(boolean perHive) {
+        LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(HiveMindConfig.KEY_INVITE_PERMISSION)
+            .executes(context -> executeSettingQuery(context, perHive));
+        for (HiveInvitePermission permission : HiveInvitePermission.values()) {
+            builder.then(
+                Commands.literal(permission.configValue())
+                    .executes(context -> {
+                        String targetHiveId = resolveCommandTargetHive(context, perHive);
+                        if (targetHiveId == null) {
+                            return 0;
+                        }
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        HiveInvitePermission updated;
+                        if (HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId)) {
+                            boolean persisted = HiveMindConfig.setInvitePermission(permission);
+                            updated = HiveMindConfig.getInvitePermission();
+                            HiveMindManager.onConfigChanged(server, initiator);
+                            if (!persisted) {
+                                return reportSaveFailure(context);
+                            }
+                        } else {
+                            HiveSettings result = HiveMindManager.updateHiveSettingsFromCommand(
+                                server,
+                                initiator,
+                                targetHiveId,
+                                settings -> settings.withInvitePermission(permission)
+                            );
+                            if (result == null) {
+                                return reportHiveNotFound(context);
+                            }
+                            updated = result.invitePermission();
+                        }
+                        sendSettingUpdated(
+                            context,
+                            perHive ? targetHiveId : null,
+                            HiveMindConfig.KEY_INVITE_PERMISSION,
+                            HiveMindLang.translatable(updated.translationKey()),
+                            false
+                        );
+                        return 1;
+                    })
+            );
+        }
+        return builder;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> allowNoHiveSetting() {
+        return Commands.literal(HiveMindConfig.KEY_ALLOW_NO_HIVE)
+            .executes(context -> executeSettingQuery(context, false))
+            .then(
+                Commands.argument("enabled", BoolArgumentType.bool())
+                    .executes(context -> {
+                        boolean enabled = BoolArgumentType.getBool(context, "enabled");
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            HiveMindConfig.getDefaultHiveName(),
+                            HiveMindConfig.getDefaultHiveJoinMode(),
+                            HiveMindConfig.getDefaultHiveMembers(),
+                            enabled
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_ALLOW_NO_HIVE,
+                            HiveMindLang.translatable(enabled ? "hivemind.command.on" : "hivemind.command.off"),
+                            false
+                        );
+                        return 1;
+                    })
+            );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> defaultHiveNameSetting() {
+        return Commands.literal(HiveMindConfig.KEY_DEFAULT_HIVE_NAME)
+            .executes(context -> executeSettingQuery(context, false))
+            .then(
+                Commands.argument("name", StringArgumentType.greedyString())
+                    .executes(context -> {
+                        String rawName = StringArgumentType.getString(context, "name");
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            rawName,
+                            HiveMindConfig.getDefaultHiveJoinMode(),
+                            HiveMindConfig.getDefaultHiveMembers(),
+                            HiveMindConfig.isAllowNoHive()
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_DEFAULT_HIVE_NAME,
+                            Component.literal(HiveMindConfig.getDefaultHiveName()),
+                            false
+                        );
+                        return 1;
+                    })
+            );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> defaultHiveJoinModeSetting() {
+        LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(HiveMindConfig.KEY_DEFAULT_HIVE_JOIN_MODE)
+            .executes(context -> executeSettingQuery(context, false));
+        for (DefaultHiveJoinMode mode : DefaultHiveJoinMode.values()) {
+            builder.then(
+                Commands.literal(mode.configValue())
+                    .executes(context -> {
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            HiveMindConfig.getDefaultHiveName(),
+                            mode,
+                            HiveMindConfig.getDefaultHiveMembers(),
+                            HiveMindConfig.isAllowNoHive()
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_DEFAULT_HIVE_JOIN_MODE,
+                            HiveMindLang.translatable(mode.translationKey()),
+                            false
+                        );
+                        return 1;
+                    })
+            );
+        }
+        return builder;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> defaultHiveMembersSetting() {
+        return Commands.literal(HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS)
+            .executes(context -> executeSettingQuery(context, false))
+            .then(
+                Commands.literal("clear")
+                    .executes(context -> {
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            HiveMindConfig.getDefaultHiveName(),
+                            HiveMindConfig.getDefaultHiveJoinMode(),
+                            "",
+                            HiveMindConfig.isAllowNoHive()
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS,
+                            Component.literal("(none)"),
+                            false
+                        );
+                        return 1;
+                    })
+            )
+            .then(
+                Commands.argument("members", StringArgumentType.greedyString())
+                    .executes(context -> {
+                        String rawMembers = StringArgumentType.getString(context, "members");
+                        MinecraftServer server = context.getSource().getServer();
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            HiveMindConfig.getDefaultHiveName(),
+                            HiveMindConfig.getDefaultHiveJoinMode(),
+                            rawMembers,
+                            HiveMindConfig.isAllowNoHive()
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        String updated = HiveMindConfig.getDefaultHiveMembers();
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS,
+                            Component.literal(updated.isEmpty() ? "(none)" : updated),
+                            false
+                        );
+                        return 1;
+                    })
+            );
+    }
+
     /**
      * Restricts Hive Mind commands strictly to the Singleplayer/LAN host, dedicated server operators,
      * or the dedicated server console/RCON.
@@ -508,7 +931,20 @@ public final class HiveMindCommand {
 
         if (includeVisitorToasts) {
             appendSettingStatus(summary, "hivemind.settings.visitor_toasts", visitorTutorialToastsEnabled);
+            summary.append(" | ")
+                .append(HiveMindLang.translatable("hivemind.settings.default_hive_name"))
+                .append(": ")
+                .append(HiveMindConfig.getDefaultHiveName());
+            summary.append(" | ")
+                .append(HiveMindLang.translatable("hivemind.settings.default_hive_join_mode"))
+                .append(": ")
+                .append(HiveMindLang.translatable(HiveMindConfig.getDefaultHiveJoinMode().translationKey()));
+            appendSettingStatus(summary, "hivemind.settings.allow_no_hive", HiveMindConfig.isAllowNoHive());
         }
+        summary.append(" | ")
+            .append(HiveMindLang.translatable("hivemind.settings.invite_permission"))
+            .append(": ")
+            .append(HiveMindLang.translatable(settings.invitePermission().translationKey()));
         appendSettingStatus(summary, "hivemind.settings.sync_effects", settings.syncEffects());
         appendSettingStatus(summary, "hivemind.settings.sync_advancements", settings.syncAdvancements());
         appendSettingStatus(summary, "hivemind.settings.sync_hotbar", settings.syncHotbar());
@@ -518,6 +954,13 @@ public final class HiveMindCommand {
         appendSettingStatus(summary, "hivemind.settings.sync_boots", settings.syncBoots());
         appendSettingStatus(summary, "hivemind.settings.sync_main_hand", settings.syncMainHand());
         appendSettingStatus(summary, "hivemind.settings.sync_off_hand", settings.syncOffHand());
+        summary.append(" | ")
+            .append(HiveMindLang.translatable("hivemind.settings.synced_slots"))
+            .append(": ")
+            .append(HiveSettings.formatSlotMask(settings.syncedInventorySlotsMask()))
+            .append(" (")
+            .append(Integer.toString(settings.syncedInventorySlotCount()))
+            .append("/36)");
         appendSettingStatus(summary, "hivemind.settings.shared_storage", settings.sharedStorage());
         appendSettingStatus(summary, "hivemind.settings.shared_knockback", settings.sharedKnockback());
         appendSettingStatus(summary, "hivemind.settings.shared_ender_pearl", settings.sharedEnderPearl());

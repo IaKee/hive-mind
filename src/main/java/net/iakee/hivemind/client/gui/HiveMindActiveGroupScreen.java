@@ -4,7 +4,6 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
-import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -31,7 +30,9 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
     private MemberList listWidget;
     private Button leaveButton;
     private boolean lastCanManage;
+    private boolean lastCanManageRequests;
     private boolean lastCanEditRules;
+    private boolean lastAllowNoHive;
     private double savedScrollAmount = 0.0D;
 
     public HiveMindActiveGroupScreen(@Nullable Screen parent) {
@@ -56,17 +57,20 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
         }
         super.init();
         boolean canManage = ClientHiveState.canManageCurrentCustomHive(this.minecraft);
+        boolean canManageRequests = ClientHiveState.canManageJoinRequests(this.minecraft);
         boolean canEditRules = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
         this.lastCanManage = canManage;
+        this.lastCanManageRequests = canManageRequests;
         this.lastCanEditRules = canEditRules;
-        int footerHeight = (canManage || canEditRules) ? 74 : 52;
+        this.lastAllowNoHive = ClientHiveState.isAllowNoHive();
+        int footerHeight = (canManage || canManageRequests || canEditRules) ? 74 : 52;
         int listTop = this.panelTop + 38;
         int listHeight = Math.max(64, this.panelHeight - 38 - footerHeight - 6);
         int innerWidth = this.panelWidth - 16;
 
         this.listWidget = new MemberList(this.minecraft, innerWidth, listHeight, listTop, 28);
         this.listWidget.setX(this.panelLeft + 8);
-        populateMembers(canManage);
+        populateMembers(canManage, canManageRequests);
         this.listWidget.setScrollAmount(this.savedScrollAmount);
         this.addRenderableWidget(this.listWidget);
 
@@ -74,7 +78,7 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
         int thirdW = (innerWidth - 12) / 3;
         int bottomY = this.panelTop + this.panelHeight - 25;
 
-        if (canManage || canEditRules) {
+        if (canManage || canManageRequests || canEditRules) {
             int row1Y = this.panelTop + this.panelHeight - 71;
             int row2Y = this.panelTop + this.panelHeight - 48;
 
@@ -82,7 +86,7 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
                 Component.translatable("hivemind.gui.invite.button"),
                 btn -> this.minecraft.gui.setScreen(new HiveMindInviteScreen(this))
             ).bounds(this.panelLeft + 8, row1Y, thirdW, 20).build();
-            inviteBtn.active = canManage;
+            inviteBtn.active = canManageRequests;
             this.addRenderableWidget(inviteBtn);
 
             Button manageMetaBtn = Button.builder(
@@ -94,7 +98,7 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
 
             Button rulesBtn = Button.builder(
                 Component.translatable("hivemind.gui.sharing_settings"),
-                btn -> this.minecraft.gui.setScreen(new HiveMindSettingsScreen(this, this.minecraft.options))
+                btn -> ClientHiveActions.openSharingRulesScreen(this.minecraft, this)
             ).bounds(this.panelLeft + 8 + (thirdW + 6) * 2, row1Y, thirdW, 20).build();
             rulesBtn.active = canEditRules;
             this.addRenderableWidget(rulesBtn);
@@ -127,8 +131,13 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
         );
     }
 
-    private void populateMembers(boolean canManage) {
+    private void populateMembers(boolean canManage, boolean canManageRequests) {
         this.listWidget.clearMemberEntries();
+        if (canManageRequests) {
+            for (HiveMindStateSyncPayload.JoinRequestSummary req : ClientHiveState.getPendingJoinRequests()) {
+                this.listWidget.addMemberEntry(new JoinRequestEntry(req));
+            }
+        }
         UUID selfUuid = this.minecraft != null && this.minecraft.player != null ? this.minecraft.player.getUUID() : null;
         for (HiveMindStateSyncPayload.MemberSummary member : ClientHiveState.getCurrentMembers()) {
             this.listWidget.addMemberEntry(new MemberEntry(member, canManage, selfUuid));
@@ -155,18 +164,24 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
 
     @Override
     protected void onHiveStateUpdated() {
-        if (ClientHiveState.isWorldDefault() && this.minecraft != null) {
+        if ((!ClientHiveState.isInHive() || ClientHiveState.isWorldDefault()) && this.minecraft != null) {
             this.minecraft.gui.setScreen(new HiveMindGroupListScreen(this.parent));
             return;
         }
         boolean canManage = ClientHiveState.canManageCurrentCustomHive(this.minecraft);
+        boolean canManageRequests = ClientHiveState.canManageJoinRequests(this.minecraft);
         boolean canEditRules = ClientHiveState.canEditCurrentHiveSettings(this.minecraft);
-        if (canManage != this.lastCanManage || canEditRules != this.lastCanEditRules || this.listWidget == null) {
+        boolean allowNoHive = ClientHiveState.isAllowNoHive();
+        if (canManage != this.lastCanManage
+            || canManageRequests != this.lastCanManageRequests
+            || canEditRules != this.lastCanEditRules
+            || allowNoHive != this.lastAllowNoHive
+            || this.listWidget == null) {
             this.rebuildWidgets();
             return;
         }
         double prevScroll = this.listWidget.scrollAmount();
-        populateMembers(canManage);
+        populateMembers(canManage, canManageRequests);
         this.listWidget.setScrollAmount(prevScroll);
         if (this.leaveButton != null) {
             boolean canLeave = ClientHiveState.canLeaveCurrentHive();
@@ -177,7 +192,7 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
         }
     }
 
-    private static final class MemberList extends ContainerObjectSelectionList<MemberEntry> {
+    private static final class MemberList extends ContainerObjectSelectionList<MemberList.EntryBase> {
         private MemberList(Minecraft minecraft, int width, int height, int y, int itemHeight) {
             super(minecraft, width, height, y, itemHeight);
         }
@@ -192,16 +207,67 @@ public final class HiveMindActiveGroupScreen extends HiveMindScreenBase {
             return this.getX() + this.width - 6;
         }
 
-        public int addMemberEntry(MemberEntry entry) {
+        public int addMemberEntry(EntryBase entry) {
             return super.addEntry(entry);
         }
 
         public void clearMemberEntries() {
             super.clearEntries();
         }
+
+        private abstract static class EntryBase extends ContainerObjectSelectionList.Entry<EntryBase> {
+        }
     }
 
-    private final class MemberEntry extends ContainerObjectSelectionList.Entry<MemberEntry> {
+    private final class JoinRequestEntry extends MemberList.EntryBase {
+        private final HiveMindStateSyncPayload.JoinRequestSummary request;
+        private final Button acceptButton;
+        private final Button denyButton;
+        private final List<Button> rowButtons;
+
+        private JoinRequestEntry(HiveMindStateSyncPayload.JoinRequestSummary request) {
+            this.request = request;
+            this.acceptButton = Button.builder(
+                Component.translatable("hivemind.gui.invite.accept"),
+                btn -> ClientHiveActions.approveJoinRequest(this.request.requesterUuid())
+            ).bounds(0, 0, 50, 18).build();
+            this.denyButton = Button.builder(
+                Component.translatable("hivemind.gui.invite.decline"),
+                btn -> ClientHiveActions.denyJoinRequest(this.request.requesterUuid())
+            ).bounds(0, 0, 50, 18).build();
+            this.rowButtons = List.of(this.acceptButton, this.denyButton);
+        }
+
+        @Override
+        public void extractContent(GuiGraphicsExtractor g, int mouseX, int mouseY, boolean hovered, float delta) {
+            int x = this.getContentX();
+            int y = this.getContentY();
+            int w = this.getContentWidth();
+            int h = this.getContentHeight();
+
+            drawBox(g, x, y, w, h, hovered ? COLOR_ROW_HOVER : COLOR_ROW_BG, COLOR_ROW_INVITE_BORDER);
+            Component label = Component.translatable("hivemind.gui.join_request.row", this.request.requesterName());
+            g.text(HiveMindActiveGroupScreen.this.font, label, x + 6, y + (h - 8) / 2, COLOR_TEXT_ACCENT);
+
+            int btnY = y + (h - 18) / 2;
+            this.denyButton.setPosition(x + w - 54, btnY);
+            this.denyButton.extractRenderState(g, mouseX, mouseY, delta);
+            this.acceptButton.setPosition(x + w - 108, btnY);
+            this.acceptButton.extractRenderState(g, mouseX, mouseY, delta);
+        }
+
+        @Override
+        public List<? extends GuiEventListener> children() {
+            return this.rowButtons;
+        }
+
+        @Override
+        public List<? extends NarratableEntry> narratables() {
+            return this.rowButtons;
+        }
+    }
+
+    private final class MemberEntry extends MemberList.EntryBase {
         private final HiveMindStateSyncPayload.MemberSummary member;
         private final @Nullable Button promoteButton;
         private final @Nullable Button kickButton;

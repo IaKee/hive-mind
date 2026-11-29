@@ -8,6 +8,7 @@ import net.iakee.hivemind.core.service.SocialEntityService;
 import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
+import net.iakee.hivemind.network.HiveMindUpdateWorldHiveConfigPayload;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
@@ -206,7 +207,31 @@ public final class HiveMindManager {
         }
     }
 
+    public static void handleUpdateWorldHiveConfig(
+        ServerPlayer player,
+        HiveMindUpdateWorldHiveConfigPayload payload
+    ) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().handleUpdateWorldHiveConfig(player, payload);
+        }
+    }
+
+    public static void onPlayerPermissionsChanged(@Nullable ServerPlayer player) {
+        if (player == null) {
+            return;
+        }
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            coordinator.hiveManagement().syncStateToPlayer(player);
+        }
+    }
+
     public static String getHiveId(ServerPlayer player) {
+        HiveMindCoordinator coordinator = coordinatorForEntity(player);
+        if (coordinator != null) {
+            return coordinator.resolvePlayerHiveId(player);
+        }
         PlayerTeam team = player.getTeam();
         return team != null ? HiveMindData.TEAM_HIVE_PREFIX + team.getName() : HiveMindData.DEFAULT_HIVE_ID;
     }
@@ -293,6 +318,22 @@ public final class HiveMindManager {
         }
         HiveMindCoordinator coordinator = HiveMindCoordinator.getOrCreate(server);
         boolean persisted = HiveMindConfig.setBooleanSettingWithTransition(key, enabled, nextSlotSync ->
+            coordinator.inventoryAndAmmo().prepareSlotSyncTransition(initiator, HiveMindConfig.getSlotSyncState(), nextSlotSync)
+        );
+        coordinator.teamLifecycle().onConfigChanged(initiator);
+        return persisted;
+    }
+
+    public static boolean applySlotSyncState(
+        @Nullable MinecraftServer server,
+        @Nullable ServerPlayer initiator,
+        HiveMindConfig.SlotSyncState slotSync
+    ) {
+        if (server == null) {
+            return HiveMindConfig.setSlotSyncStateWithTransition(slotSync, null);
+        }
+        HiveMindCoordinator coordinator = HiveMindCoordinator.getOrCreate(server);
+        boolean persisted = HiveMindConfig.setSlotSyncStateWithTransition(slotSync, nextSlotSync ->
             coordinator.inventoryAndAmmo().prepareSlotSyncTransition(initiator, HiveMindConfig.getSlotSyncState(), nextSlotSync)
         );
         coordinator.teamLifecycle().onConfigChanged(initiator);
