@@ -33,6 +33,13 @@ logs/
 
 run/
 
+# editable/generated storefront artwork (the published banner itself remains tracked)
+docs/assets/hive-mind-banner-*-layers/
+docs/assets/hive-mind-banner-*-layers.zip
+docs/assets/hive-mind-banner-layers/
+docs/assets/hive-mind-banner-layers.zip
+docs/assets/hive-mind-banner-ingame.png
+
 # java
 
 hs_err_*.log

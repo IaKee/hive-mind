@@ -3,6 +3,12 @@ package net.iakee.hivemind.client;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
+import net.iakee.hivemind.client.gui.HiveMindGroupListScreen;
+import net.iakee.hivemind.client.gui.HiveMindHubScreen;
+import net.iakee.hivemind.client.gui.HiveMindInventorySlotsScreen;
+import net.iakee.hivemind.client.gui.HiveMindScreenBase;
+import net.iakee.hivemind.client.gui.HiveMindSettingsHubScreen;
 import net.iakee.hivemind.config.DefaultHiveJoinMode;
 import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
@@ -23,7 +29,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
-import java.lang.reflect.Field;
 import java.net.URI;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -41,10 +46,10 @@ public final class ClientHiveActions {
     }
 
     public static Screen createPrimaryHiveScreen(@Nullable Screen parent) {
-        Class<? extends Screen> screenClass = (!ClientHiveState.isInHive() || ClientHiveState.isWorldDefault())
-            ? net.iakee.hivemind.client.gui.HiveMindGroupListScreen.class
-            : net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen.class;
-        return DevUiHotReload.createScreen(screenClass, parent);
+        if (!ClientHiveState.isInHive() || ClientHiveState.isWorldDefault()) {
+            return new HiveMindGroupListScreen(parent);
+        }
+        return new HiveMindActiveGroupScreen(parent);
     }
 
     public static void openPrimaryHiveScreen(Minecraft minecraft, @Nullable Screen parent) {
@@ -60,9 +65,8 @@ public final class ClientHiveActions {
             return;
         }
         Screen effectiveParent = parent;
-        Screen unwrapped = DevUiHotReload.unwrapDelegate(parent);
-        if (unwrapped != null && isSettingsScreen(unwrapped)) {
-            Screen settingsParent = DevUiHotReload.unwrapDelegate(readLastScreen(unwrapped));
+        if (parent != null && isSettingsScreen(parent)) {
+            Screen settingsParent = readLastScreen(parent);
             if (settingsParent != null && isHiveManagementScreen(settingsParent)) {
                 effectiveParent = resolveExternalRoot(settingsParent);
             }
@@ -74,15 +78,14 @@ public final class ClientHiveActions {
         if (minecraft == null) {
             return;
         }
-        Screen unwrapped = DevUiHotReload.unwrapDelegate(fromScreen);
         Screen targetLastScreen = fromScreen;
-        if (unwrapped != null && isHiveManagementScreen(unwrapped)) {
-            Screen hiveParent = DevUiHotReload.unwrapDelegate(readParentScreen(unwrapped));
+        if (fromScreen != null && isHiveManagementScreen(fromScreen)) {
+            Screen hiveParent = readParentScreen(fromScreen);
             if (hiveParent != null && isSettingsScreen(hiveParent)) {
                 targetLastScreen = resolveExternalRoot(hiveParent);
             }
         }
-        minecraft.gui.setScreen(DevUiHotReload.createSettingsScreen(targetLastScreen, minecraft.options));
+        minecraft.gui.setScreen(new HiveMindSettingsHubScreen(targetLastScreen));
     }
 
     public static void openInventorySlotsScreen(
@@ -96,20 +99,20 @@ public final class ClientHiveActions {
             return;
         }
         minecraft.gui.setScreen(
-            DevUiHotReload.createInventorySlotsScreen(parent, targetHiveId, targetHiveDisplayName, initialSettings)
+            new HiveMindInventorySlotsScreen(parent, targetHiveId, targetHiveDisplayName, initialSettings)
         );
     }
 
     private static @Nullable Screen resolveExternalRoot(@Nullable Screen screen) {
-        Screen cursor = DevUiHotReload.unwrapDelegate(screen);
+        Screen cursor = screen;
         Set<Screen> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         while (cursor != null && visited.add(cursor)) {
             if (isHiveManagementScreen(cursor)) {
-                cursor = DevUiHotReload.unwrapDelegate(readParentScreen(cursor));
+                cursor = readParentScreen(cursor);
                 continue;
             }
             if (isSettingsScreen(cursor)) {
-                cursor = DevUiHotReload.unwrapDelegate(readLastScreen(cursor));
+                cursor = readLastScreen(cursor);
                 continue;
             }
             return cursor;
@@ -118,54 +121,34 @@ public final class ClientHiveActions {
     }
 
     private static boolean isHiveManagementScreen(@Nullable Screen screen) {
-        if (screen == null) {
-            return false;
-        }
-        return screen instanceof net.iakee.hivemind.client.gui.HiveMindScreenBase
-            || screen.getClass().getName().startsWith("net.iakee.hivemind.client.gui.");
+        return screen instanceof HiveMindScreenBase;
     }
 
     private static boolean isSettingsScreen(@Nullable Screen screen) {
-        if (screen == null) {
-            return false;
-        }
         return screen instanceof HiveMindSettingsScreen
-            || HiveMindSettingsScreen.class.getName().equals(screen.getClass().getName());
+            || screen instanceof HiveMindSettingsHubScreen
+            || (screen instanceof HiveMindHubScreen hub && hub.getActiveTab() == HiveMindHubScreen.Tab.SETTINGS);
     }
 
     private static @Nullable Screen readParentScreen(Screen screen) {
-        if (screen instanceof net.iakee.hivemind.client.gui.HiveMindScreenBase base) {
+        if (screen instanceof HiveMindScreenBase base) {
             return base.getParentScreen();
         }
-        return readScreenField(screen, "parent");
+        return null;
     }
 
     private static @Nullable Screen readLastScreen(Screen screen) {
         if (screen instanceof HiveMindSettingsScreen settings) {
             return settings.getLastScreen();
         }
-        return readScreenField(screen, "lastScreen");
-    }
-
-    private static @Nullable Screen readScreenField(Object instance, String fieldName) {
-        Class<?> cls = instance.getClass();
-        while (cls != null && cls != Object.class) {
-            try {
-                Field f = cls.getDeclaredField(fieldName);
-                f.setAccessible(true);
-                Object val = f.get(instance);
-                return val instanceof Screen s ? s : null;
-            } catch (NoSuchFieldException ignored) {
-                cls = cls.getSuperclass();
-            } catch (Throwable ignored) {
-                return null;
-            }
+        if (screen instanceof HiveMindScreenBase base) {
+            return base.getParentScreen();
         }
         return null;
     }
 
     public static net.minecraft.client.gui.components.Button createKofiButton(Screen screen, int x, int y, int width, int height) {
-        return net.minecraft.client.gui.components.Button.builder(
+        net.minecraft.client.gui.components.Button button = net.minecraft.client.gui.components.Button.builder(
                 net.minecraft.network.chat.Component.translatable("hivemind.settings.kofi"),
                 ConfirmLinkScreen.confirmLink(screen, KOFI_URI)
             )
@@ -174,6 +157,10 @@ public final class ClientHiveActions {
                 net.minecraft.network.chat.Component.translatable("hivemind.settings.kofi.tooltip")
             ))
             .build();
+        boolean visible = ClientHiveState.isShowKofiButton();
+        button.visible = visible;
+        button.active = visible;
+        return button;
     }
 
     /**
@@ -255,7 +242,7 @@ public final class ClientHiveActions {
     }
 
     /**
-     * Confirms kicking a member back to the default 'world' Hive.
+     * Confirms kicking a member, warning about solo item/XP wipe+respawn when solo play is enabled.
      */
     public static void confirmKick(
         @Nullable Minecraft minecraft,
@@ -264,11 +251,14 @@ public final class ClientHiveActions {
         String memberName,
         String hiveDisplayName
     ) {
+        String messageKey = ClientHiveState.isAllowNoHive()
+            ? "hivemind.gui.confirm.kick_solo.message"
+            : "hivemind.gui.confirm.kick.message";
         confirmAction(
             minecraft,
             returnTo,
             Component.translatable("hivemind.gui.confirm.kick.title", memberName),
-            Component.translatable("hivemind.gui.confirm.kick.message", memberName, hiveDisplayName),
+            Component.translatable(messageKey, memberName, hiveDisplayName),
             () -> kickMember(memberUuid)
         );
     }
@@ -405,6 +395,43 @@ public final class ClientHiveActions {
         String defaultHiveMembers,
         boolean allowNoHive
     ) {
+        updateWorldHiveConfig(
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            ClientHiveState.isShowKofiButton()
+        );
+    }
+
+    public static void updateWorldHiveConfig(
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
+        boolean showKofiButton
+    ) {
+        updateWorldHiveConfig(
+            HiveMindUpdateWorldHiveConfigPayload.ALL_FIELDS,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            showKofiButton
+        );
+    }
+
+    public static void updateWorldHiveConfig(
+        int changedFields,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
+        boolean showKofiButton
+    ) {
+        if ((changedFields & HiveMindUpdateWorldHiveConfigPayload.ALL_FIELDS) == 0) {
+            return;
+        }
         if (ClientPlayNetworking.canSend(HiveMindUpdateWorldHiveConfigPayload.TYPE)) {
             ClientPlayNetworking.send(
                 new HiveMindUpdateWorldHiveConfigPayload(
@@ -412,7 +439,9 @@ public final class ClientHiveActions {
                     defaultHiveName,
                     defaultHiveJoinMode,
                     defaultHiveMembers,
-                    allowNoHive
+                    allowNoHive,
+                    showKofiButton,
+                    changedFields
                 )
             );
         }

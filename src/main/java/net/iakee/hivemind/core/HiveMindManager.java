@@ -388,6 +388,10 @@ public final class HiveMindManager {
         return HiveMindCoordinator.getOrCreate(server).hiveManagement().getCommandHiveSuggestions();
     }
 
+    public static boolean isDefaultHiveNameAvailable(MinecraftServer server, String name) {
+        return HiveMindCoordinator.getOrCreate(server).hiveManagement().isDefaultHiveNameAvailable(name);
+    }
+
     public static HiveSettings getEffectiveSettingsForHive(MinecraftServer server, String hiveId) {
         return HiveMindCoordinator.getOrCreate(server).hiveManagement().getEffectiveSettingsForHive(hiveId);
     }

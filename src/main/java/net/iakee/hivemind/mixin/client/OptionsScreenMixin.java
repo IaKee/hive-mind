@@ -3,7 +3,7 @@ package net.iakee.hivemind.mixin.client;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.iakee.hivemind.client.DevUiHotReload;
+import net.iakee.hivemind.client.gui.HiveMindSettingsHubScreen;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -29,6 +29,7 @@ public abstract class OptionsScreenMixin extends Screen {
         super(title);
     }
 
+    // Insert while vanilla still owns the RowHelper so keyboard order and layout reflow remain native.
     @Inject(
         method = "init",
         at = @At(
@@ -42,7 +43,7 @@ public abstract class OptionsScreenMixin extends Screen {
         }
         Button.Builder builder = Button.builder(
                 Component.translatable("hivemind.options.button"),
-                btn -> this.minecraft.gui.setScreen(DevUiHotReload.createSettingsScreen(this, this.options))
+                btn -> this.minecraft.gui.setScreen(new HiveMindSettingsHubScreen(this))
             )
             .width(308);
         if (this.minecraft.level == null) {

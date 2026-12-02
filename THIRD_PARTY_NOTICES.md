@@ -12,8 +12,8 @@ Fabric Loader, Fabric API, Fabric Loom, Gradle, Java, and Minecraft are dependen
 
 ## Experimental translations
 
-The 143 language files other than `en_us.json` and `pt_br.json` are unreviewed experimental drafts without confirmed human translator provenance. They are retained for review in the source repository, are excluded from the release JAR, and are not represented as MIT-licensed project originals. See `TRANSLATIONS.md`.
+The 143 language files other than `en_us.json` and `pt_br.json` are unreviewed experimental machine-generated drafts without confirmed human translator provenance. They are included in the release JAR as unsupported locale fallbacks and are not represented as human-reviewed translations or separately relicensed third-party works. See `TRANSLATIONS.md`.
 
 ## Graphic assets
 
-The project's icon and GUI sprites are maintained as original/curated project assets edited by the maintainer (Giordano Souza / `iakee`), without third-party assets requiring separate attribution.
+The project's icon and GUI sprites are maintained as original/curated project assets edited by the maintainer (Giordano Souza / `iakee`), without third-party assets requiring separate attribution. The mod icon and promotional artwork are illustrative of in-game behavior; Mojang/Minecraft trademarks and game concepts remain the property of Mojang/Microsoft.

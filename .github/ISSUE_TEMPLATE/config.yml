@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and Community Support
+    url: https://github.com/IaKee/hive-mind/discussions
+    about: Ask questions about setup, configuration, or gameplay without opening a bug report.
+  - name: Security Vulnerability (Private)
+    url: https://github.com/IaKee/hive-mind/security/advisories/new
+    about: Report item duplication/loss, password bypass, or crashes privately per SECURITY.md.
+  - name: Support Policy
+    url: https://github.com/IaKee/hive-mind/blob/master/.github/SUPPORT.md
+    about: Troubleshooting checklist and where to ask for help.

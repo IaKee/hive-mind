@@ -36,6 +36,7 @@ public record HiveMindStateSyncPayload(
     boolean departureDeletesHive,
     boolean visitorTutorialToasts,
     boolean allowNoHive,
+    boolean showKofiButton,
     String defaultHiveName,
     DefaultHiveJoinMode defaultHiveJoinMode,
     String defaultHiveMembers,
@@ -47,6 +48,65 @@ public record HiveMindStateSyncPayload(
     List<JoinRequestSummary> pendingJoinRequests,
     List<String> outgoingJoinRequests
 ) implements CustomPacketPayload {
+    public HiveMindStateSyncPayload(
+        String currentHiveId,
+        String currentHiveDisplayName,
+        boolean inHive,
+        boolean isWorldDefault,
+        @Nullable UUID currentLeaderUuid,
+        String currentLeaderName,
+        HivePrivacyMode currentPrivacyMode,
+        boolean currentHasPassword,
+        boolean isServerAdmin,
+        boolean isCurrentHiveLeader,
+        boolean canEditCurrentHiveSettings,
+        boolean canManageJoinRequests,
+        boolean currentHiveManaged,
+        boolean departureDeletesHive,
+        boolean visitorTutorialToasts,
+        boolean allowNoHive,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        HiveSettings currentHiveSettings,
+        List<MemberSummary> currentMembers,
+        List<HiveSummary> hives,
+        List<InviteSummary> pendingInvites,
+        List<PlayerSummary> invitablePlayers,
+        List<JoinRequestSummary> pendingJoinRequests,
+        List<String> outgoingJoinRequests
+    ) {
+        this(
+            currentHiveId,
+            currentHiveDisplayName,
+            inHive,
+            isWorldDefault,
+            currentLeaderUuid,
+            currentLeaderName,
+            currentPrivacyMode,
+            currentHasPassword,
+            isServerAdmin,
+            isCurrentHiveLeader,
+            canEditCurrentHiveSettings,
+            canManageJoinRequests,
+            currentHiveManaged,
+            departureDeletesHive,
+            visitorTutorialToasts,
+            allowNoHive,
+            true,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            currentHiveSettings,
+            currentMembers,
+            hives,
+            pendingInvites,
+            invitablePlayers,
+            pendingJoinRequests,
+            outgoingJoinRequests
+        );
+    }
+
     public HiveMindStateSyncPayload(
         String currentHiveId,
         String currentHiveDisplayName,
@@ -83,7 +143,8 @@ public record HiveMindStateSyncPayload(
             currentHiveManaged,
             departureDeletesHive,
             visitorTutorialToasts,
-            false,
+            true,
+            true,
             HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
             DefaultHiveJoinMode.EVERYONE,
             "",
@@ -158,8 +219,22 @@ public record HiveMindStateSyncPayload(
         int onlineCount,
         int totalCount,
         boolean customSettings,
-        boolean isCurrent
+        boolean isCurrent,
+        boolean managed,
+        List<MemberSummary> members
     ) {
+        public HiveSummary(
+            String hiveId,
+            String displayName,
+            HivePrivacyMode privacyMode,
+            String leaderName,
+            int onlineCount,
+            int totalCount,
+            boolean customSettings,
+            boolean isCurrent
+        ) {
+            this(hiveId, displayName, privacyMode, leaderName, onlineCount, totalCount, customSettings, isCurrent, true, List.of());
+        }
     }
 
     public record InviteSummary(String hiveId, String displayName, String leaderName) {
@@ -180,6 +255,7 @@ public record HiveMindStateSyncPayload(
             in.readBoolean() ? in.readUUID() : null,
             in.readUtf(MAX_TEXT_LENGTH),
             HivePrivacyMode.STREAM_CODEC.decode(in),
+            in.readBoolean(),
             in.readBoolean(),
             in.readBoolean(),
             in.readBoolean(),
@@ -222,6 +298,7 @@ public record HiveMindStateSyncPayload(
         out.writeBoolean(this.departureDeletesHive);
         out.writeBoolean(this.visitorTutorialToasts);
         out.writeBoolean(this.allowNoHive);
+        out.writeBoolean(this.showKofiButton);
         out.writeUtf(clip(HiveMindConfig.sanitizeDefaultHiveName(this.defaultHiveName)), MAX_TEXT_LENGTH);
         DefaultHiveJoinMode.STREAM_CODEC.encode(
             out,
@@ -245,6 +322,13 @@ public record HiveMindStateSyncPayload(
             out.writeVarInt(Math.max(0, h.totalCount()));
             out.writeBoolean(h.customSettings());
             out.writeBoolean(h.isCurrent());
+            out.writeBoolean(h.managed());
+            writeList(out, h.members(), m -> {
+                out.writeUUID(m.uuid());
+                out.writeUtf(clip(m.name()), MAX_TEXT_LENGTH);
+                out.writeBoolean(m.online());
+                out.writeBoolean(m.leader());
+            });
         });
         writeList(out, this.pendingInvites, inv -> {
             out.writeUtf(clip(inv.hiveId()), MAX_TEXT_LENGTH);
@@ -294,7 +378,9 @@ public record HiveMindStateSyncPayload(
                 Math.max(0, in.readVarInt()),
                 Math.max(0, in.readVarInt()),
                 in.readBoolean(),
-                in.readBoolean()
+                in.readBoolean(),
+                in.readBoolean(),
+                readMembers(in)
             ));
         }
         return List.copyOf(list);

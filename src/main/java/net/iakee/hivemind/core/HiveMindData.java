@@ -31,7 +31,10 @@ public final class HiveMindData extends SavedData {
             .forGetter(data -> data.encodePersonalInventories()),
         Codec.STRING.listOf()
             .optionalFieldOf("solo_players", List.of())
-            .forGetter(HiveMindData::encodeSoloPlayers)
+            .forGetter(HiveMindData::encodeSoloPlayers),
+        Codec.STRING.listOf()
+            .optionalFieldOf("pending_solo_wipes", List.of())
+            .forGetter(HiveMindData::encodePendingSoloWipes)
     ).apply(instance, HiveMindData::new));
 
     public static final SavedDataType<HiveMindData> TYPE = new SavedDataType<>(
@@ -44,6 +47,7 @@ public final class HiveMindData extends SavedData {
     private final Map<String, HiveMind> hiveMinds = new HashMap<>();
     private final Map<UUID, PersonalInventoryState> personalInventories = new HashMap<>();
     private final java.util.Set<UUID> soloPlayers = new java.util.HashSet<>();
+    private final java.util.Set<UUID> pendingSoloWipes = new java.util.HashSet<>();
 
     public HiveMindData() {
     }
@@ -51,7 +55,8 @@ public final class HiveMindData extends SavedData {
     private HiveMindData(
         List<HiveMind> loaded,
         Map<String, PersonalInventoryState> loadedPersonal,
-        List<String> loadedSoloPlayers
+        List<String> loadedSoloPlayers,
+        List<String> loadedPendingSoloWipes
     ) {
         for (HiveMind hive : loaded) {
             this.hiveMinds.put(hive.getId(), hive);
@@ -68,10 +73,20 @@ public final class HiveMindData extends SavedData {
             } catch (IllegalArgumentException ignored) {
             }
         }
+        for (String uuidStr : loadedPendingSoloWipes) {
+            try {
+                this.pendingSoloWipes.add(UUID.fromString(uuidStr));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
     }
 
     private List<String> encodeSoloPlayers() {
         return this.soloPlayers.stream().map(UUID::toString).sorted().toList();
+    }
+
+    private List<String> encodePendingSoloWipes() {
+        return this.pendingSoloWipes.stream().map(UUID::toString).sorted().toList();
     }
 
     private Map<String, PersonalInventoryState> encodePersonalInventories() {
@@ -146,5 +161,23 @@ public final class HiveMindData extends SavedData {
 
     public java.util.Set<UUID> getSoloPlayersView() {
         return Collections.unmodifiableSet(this.soloPlayers);
+    }
+
+    public void markPendingSoloWipe(UUID playerId) {
+        if (playerId != null && this.pendingSoloWipes.add(playerId)) {
+            this.setDirty();
+        }
+    }
+
+    public boolean consumePendingSoloWipe(UUID playerId) {
+        if (playerId != null && this.pendingSoloWipes.remove(playerId)) {
+            this.setDirty();
+            return true;
+        }
+        return false;
+    }
+
+    public boolean hasPendingSoloWipe(UUID playerId) {
+        return playerId != null && this.pendingSoloWipes.contains(playerId);
     }
 }

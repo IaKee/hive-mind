@@ -4,15 +4,18 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
+import net.iakee.hivemind.HiveMindClient;
 import net.iakee.hivemind.client.ClientBondState;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientSharedStorageState;
 import net.iakee.hivemind.client.ClientUnderwaterState;
-import net.iakee.hivemind.client.HiveMindSettingsScreen;
 import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
 import net.iakee.hivemind.client.gui.HiveMindGroupListScreen;
+import net.iakee.hivemind.client.gui.HiveMindHubScreen;
+import net.iakee.hivemind.client.gui.HiveMindSettingsHubScreen;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HivePrivacyMode;
 import net.iakee.hivemind.config.HiveSettings;
@@ -20,14 +23,19 @@ import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.network.DamageIconType;
+import net.iakee.hivemind.network.HiveMindHandshakePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.MultiLineTextWidget;
-import net.minecraft.client.gui.components.OptionsList;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundEventListener;
 import net.minecraft.client.sounds.WeighedSoundEvents;
@@ -85,8 +93,10 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
             context.getInput().resizeWindow(854, 480);
 
             java.util.Properties serverProperties = new java.util.Properties();
+            int serverPort;
             try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
-                serverProperties.setProperty("server-port", Integer.toString(socket.getLocalPort()));
+                serverPort = socket.getLocalPort();
+                serverProperties.setProperty("server-port", Integer.toString(serverPort));
             } catch (java.io.IOException e) {
                 throw new AssertionError("Failed to allocate an ephemeral test server port", e);
             }
@@ -116,21 +126,25 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         }
                     });
 
-                    // Open Settings UI as non-OP in "world": Manage Hives & Ko-fi visible, sharing rules hidden.
+                    // Non-OP in "world" opening Settings hub is redirected to Hives and cannot see Settings tab.
                     context.setScreen(() -> {
                         Minecraft mc = Minecraft.getInstance();
-                        return new HiveMindSettingsScreen(mc.gui.screen(), mc.options);
+                        return new HiveMindSettingsHubScreen(mc.gui.screen());
                     });
-                    context.waitForScreen(HiveMindSettingsScreen.class);
+                    context.waitForScreen(HiveMindSettingsHubScreen.class);
                     context.runOnClient(mc -> {
-                        HiveMindSettingsScreen screen = (HiveMindSettingsScreen) mc.gui.screen();
-                        List<AbstractWidget> optionWidgets = collectOptionWidgets(screen);
-                        assertHasWidgetWithPrefix(optionWidgets, "hivemind.settings.manage_hives");
-                        assertHasWidgetWithPrefix(optionWidgets, "hivemind.settings.kofi");
-                        assertMissingWidgetWithPrefix(optionWidgets, "hivemind.settings.sync_hotbar");
-                        assertMissingWidgetWithPrefix(optionWidgets, "hivemind.settings.affinity.ui", 100, "");
-                        if (hasFooterButton(screen, "hivemind.settings.reset")) {
-                            throw new AssertionError("Reset Defaults must be hidden for non-leader/non-OP player");
+                        HiveMindHubScreen screen = (HiveMindHubScreen) mc.gui.screen();
+                        if (screen.getActiveTab() != HiveMindHubScreen.Tab.HIVES) {
+                            throw new AssertionError("Non-OP player must be redirected away from Settings tab");
+                        }
+                        if (hasFooterButton(screen, "hivemind.gui.tab.settings")) {
+                            throw new AssertionError("Non-OP player must not see Settings tab");
+                        }
+                        if (!hasFooterButton(screen, "hivemind.gui.tab.hives")) {
+                            throw new AssertionError("Expected Hives tab in unified window");
+                        }
+                        if (!hasFooterButton(screen, "hivemind.settings.kofi")) {
+                            throw new AssertionError("Expected Ko-fi button when showKofiButton=true");
                         }
 
                         // Unauthorized C2S settings mutation attempt for default world hive must be rejected by server.
@@ -161,22 +175,25 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         }
                     });
 
-                    // Open Active Group screen & Settings screen as Hive Leader -> sharing controls visible!
+                    // Open Active Group screen & Settings hub as non-OP Hive Leader -> redirected to My Hive (no Settings tab).
                     context.setScreen(() -> new HiveMindActiveGroupScreen(null));
                     context.waitForScreen(HiveMindActiveGroupScreen.class);
 
                     context.setScreen(() -> {
                         Minecraft mc = Minecraft.getInstance();
-                        return new HiveMindSettingsScreen(mc.gui.screen(), mc.options);
+                        return new HiveMindSettingsHubScreen(mc.gui.screen());
                     });
-                    context.waitForScreen(HiveMindSettingsScreen.class);
+                    context.waitForScreen(HiveMindSettingsHubScreen.class);
                     context.runOnClient(mc -> {
-                        HiveMindSettingsScreen screen = (HiveMindSettingsScreen) mc.gui.screen();
-                        List<AbstractWidget> optionWidgets = collectOptionWidgets(screen);
-                        assertHasWidgetWithPrefix(optionWidgets, "hivemind.settings.sync_hotbar");
-                        assertHasWidgetWithPrefix(optionWidgets, "hivemind.settings.kofi");
-                        if (!hasFooterButton(screen, "hivemind.settings.reset")) {
-                            throw new AssertionError("Hive Leader must see Reset Defaults in Hive Settings");
+                        HiveMindHubScreen screen = (HiveMindHubScreen) mc.gui.screen();
+                        if (screen.getActiveTab() != HiveMindHubScreen.Tab.MY_HIVE) {
+                            throw new AssertionError("Non-OP Hive Leader must stay on My Hive instead of accessing Settings tab");
+                        }
+                        if (hasFooterButton(screen, "hivemind.gui.tab.settings")) {
+                            throw new AssertionError("Non-OP player must not see Settings tab");
+                        }
+                        if (!hasFooterButton(screen, "hivemind.settings.kofi")) {
+                            throw new AssertionError("Expected Ko-fi button for Hive Leader when showKofiButton=true");
                         }
 
                         // Leader sets Squad's per-hive affinity to 50%.
@@ -261,6 +278,10 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                     });
 
                     context.runOnClient(mc -> ClientHiveActions.leaveHive());
+                    reconnect.waitForServerboundPackets();
+                    reconnect.waitForClientboundPackets();
+                    context.waitFor(mc -> !ClientHiveState.isInHive() && ClientBondState.isSynced());
+                    context.runOnClient(mc -> ClientHiveActions.joinHive(HiveMindData.DEFAULT_HIVE_ID, ""));
                     reconnect.waitForServerboundPackets();
                     reconnect.waitForClientboundPackets();
                     context.waitFor(mc ->
@@ -386,6 +407,174 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         );
                         context.runOnClient(mc -> mc.player.closeContainer());
                         reconnect.waitForServerboundPackets();
+
+                        // 5e. Real dedicated-server non-OP Solo client clicking a listed Hive in HiveMindGroupListScreen
+                        ServerPlayer[] pwdHostRef = new ServerPlayer[1];
+                        String openHiveId = HiveMindData.TEAM_HIVE_PREFIX + "grupo_de_pessoas_legais";
+                        String pwdHiveId = HiveMindData.TEAM_HIVE_PREFIX + "Teste_pwd";
+                        try {
+                            serverCtx.runOnServer(server -> {
+                                ServerLevel level = server.overworld();
+                                ServerPlayer realClient = server.getPlayerList().getPlayer(playerUuid);
+                                if (realClient != null) {
+                                    HiveMindManager.handleHiveAction(
+                                        realClient,
+                                        new net.iakee.hivemind.network.HiveMindHiveActionPayload(
+                                            net.iakee.hivemind.network.HiveMindHiveActionPayload.Action.LEAVE,
+                                            null,
+                                            ""
+                                        )
+                                    );
+                                }
+                                HiveMindManager.handleCreateHive(peerRef[0], "grupo de pessoas legais", HivePrivacyMode.OPEN, "");
+                                ServerPlayer pwdHost = HiveMindTestSupport.spawnTestPlayerWithChannel(server, level, "PwdHost").player();
+                                pwdHostRef[0] = pwdHost;
+                                HiveMindManager.handleCreateHive(pwdHost, "Teste pwd", HivePrivacyMode.PASSWORD, "secret123");
+                            });
+                            reconnect.waitForClientboundPackets();
+                            context.waitFor(mc ->
+                                ClientHiveState.isSynced()
+                                    && !ClientHiveState.isInHive()
+                                    && ClientHiveState.getHiveSummary(openHiveId) != null
+                                    && ClientHiveState.getHiveSummary(pwdHiveId) != null
+                            );
+                            context.runOnClient(mc -> mc.gui.setScreen(new HiveMindGroupListScreen(null)));
+                            context.waitForScreen(HiveMindGroupListScreen.class);
+
+                            double[] clickPos = new double[2];
+                            context.runOnClient(mc -> {
+                                HiveMindGroupListScreen screen = (HiveMindGroupListScreen) mc.gui.screen();
+                                ContainerObjectSelectionList<?> browserList = null;
+                                for (var child : screen.children()) {
+                                    if (child instanceof ContainerObjectSelectionList<?> list) {
+                                        browserList = list;
+                                        break;
+                                    }
+                                }
+                                if (browserList == null || browserList.children().size() < 3) {
+                                    throw new AssertionError("Expected at least 3 rows in BrowserList on dedicated server");
+                                }
+                                // Locate row matching openHiveId (no pending invites so BrowserList order matches ClientHiveState.getHives())
+                                int openIndex = -1;
+                                List<net.iakee.hivemind.network.HiveMindStateSyncPayload.HiveSummary> hives = ClientHiveState.getHives();
+                                for (int i = 0; i < hives.size(); i++) {
+                                    if (openHiveId.equals(hives.get(i).hiveId())) {
+                                        openIndex = i;
+                                        break;
+                                    }
+                                }
+                                if (openIndex < 0 || openIndex >= browserList.children().size()) {
+                                    throw new AssertionError("Could not locate 'grupo de pessoas legais' row in BrowserList");
+                                }
+                                var openRow = browserList.children().get(openIndex);
+                                double guiX = openRow.getX() + openRow.getWidth() / 2.0D;
+                                double guiY = openRow.getY() + openRow.getHeight() / 2.0D;
+                                double scaleX = (double) mc.getWindow().getScreenWidth() / mc.getWindow().getGuiScaledWidth();
+                                double scaleY = (double) mc.getWindow().getScreenHeight() / mc.getWindow().getGuiScaledHeight();
+                                clickPos[0] = guiX * scaleX;
+                                clickPos[1] = guiY * scaleY;
+                            });
+                            context.getInput().setCursorPos(clickPos[0], clickPos[1]);
+                            context.getInput().pressMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            context.waitTicks(1);
+                            context.getInput().releaseMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            context.waitTicks(2);
+                            context.runOnClient(mc -> {
+                                HiveMindGroupListScreen screen = (HiveMindGroupListScreen) mc.gui.screen();
+                                String joinNowLabel = Component.translatable("hivemind.gui.join_now").getString();
+                                boolean hasJoinNow = screen.children().stream()
+                                    .anyMatch(w -> w instanceof Button b && joinNowLabel.equals(b.getMessage().getString()));
+                                if (!hasJoinNow) {
+                                    throw new AssertionError("Clicking 'grupo de pessoas legais' row on multiplayer client must show Join Now");
+                                }
+                                ContainerObjectSelectionList<?> browserList = null;
+                                ContainerObjectSelectionList<?> inspList = null;
+                                for (var child : screen.children()) {
+                                    if (child instanceof ContainerObjectSelectionList<?> list) {
+                                        if (browserList == null) browserList = list;
+                                        else inspList = list;
+                                    }
+                                }
+                                boolean hasMember = inspList != null && inspList.children().stream()
+                                    .anyMatch(e -> e.getClass().getSimpleName().contains("InspectorMemberEntry"));
+                                if (!hasMember) {
+                                    throw new AssertionError("Clicking 'grupo de pessoas legais' row must display its member in inspector");
+                                }
+                            });
+                            // Second click on selected OPEN row triggers join over dedicated-server network
+                            context.getInput().pressMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            context.waitTicks(1);
+                            context.getInput().releaseMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            reconnect.waitForServerboundPackets();
+                            reconnect.waitForClientboundPackets();
+                            context.waitFor(mc -> openHiveId.equals(ClientHiveState.getCurrentHiveId()));
+
+                            // Leave back to Solo and verify PASSWORD hive request-join flow
+                            context.runOnClient(mc -> {
+                                ClientHiveActions.leaveHive();
+                                mc.gui.setScreen(null);
+                            });
+                            reconnect.waitForServerboundPackets();
+                            reconnect.waitForClientboundPackets();
+                            context.waitFor(mc -> ClientHiveState.isSynced() && !ClientHiveState.isInHive());
+                            context.runOnClient(mc -> mc.gui.setScreen(new HiveMindGroupListScreen(null)));
+                            context.waitForScreen(HiveMindGroupListScreen.class);
+                            context.runOnClient(mc -> {
+                                HiveMindGroupListScreen screen = (HiveMindGroupListScreen) mc.gui.screen();
+                                ContainerObjectSelectionList<?> browserList = (ContainerObjectSelectionList<?>) screen.children().stream()
+                                    .filter(ContainerObjectSelectionList.class::isInstance)
+                                    .findFirst()
+                                    .orElseThrow();
+                                int pwdIndex = -1;
+                                List<net.iakee.hivemind.network.HiveMindStateSyncPayload.HiveSummary> hives = ClientHiveState.getHives();
+                                for (int i = 0; i < hives.size(); i++) {
+                                    if (pwdHiveId.equals(hives.get(i).hiveId())) {
+                                        pwdIndex = i;
+                                        break;
+                                    }
+                                }
+                                if (pwdIndex < 0 || pwdIndex >= browserList.children().size()) {
+                                    throw new AssertionError("Could not locate 'Teste pwd' row in BrowserList");
+                                }
+                                var pwdRow = browserList.children().get(pwdIndex);
+                                double guiX = pwdRow.getX() + pwdRow.getWidth() / 2.0D;
+                                double guiY = pwdRow.getY() + pwdRow.getHeight() / 2.0D;
+                                double scaleX = (double) mc.getWindow().getScreenWidth() / mc.getWindow().getGuiScaledWidth();
+                                double scaleY = (double) mc.getWindow().getScreenHeight() / mc.getWindow().getGuiScaledHeight();
+                                clickPos[0] = guiX * scaleX;
+                                clickPos[1] = guiY * scaleY;
+                            });
+                            context.getInput().setCursorPos(clickPos[0], clickPos[1]);
+                            context.getInput().pressMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            context.waitTicks(1);
+                            context.getInput().releaseMouse(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+                            context.waitTicks(2);
+                            context.runOnClient(mc -> {
+                                HiveMindGroupListScreen screen = (HiveMindGroupListScreen) mc.gui.screen();
+                                String reqShortLabel = Component.translatable("hivemind.gui.request_short").getString();
+                                Button reqBtn = screen.children().stream()
+                                    .filter(w -> w instanceof Button b && reqShortLabel.equals(b.getMessage().getString()))
+                                    .map(Button.class::cast)
+                                    .findFirst()
+                                    .orElseThrow(() -> new AssertionError("Expected Request Join button for PASSWORD hive"));
+                                reqBtn.onPress(new net.minecraft.client.input.KeyEvent(0, 0, 0));
+                            });
+                            reconnect.waitForServerboundPackets();
+                            reconnect.waitForClientboundPackets();
+                            context.waitFor(mc -> ClientHiveState.hasOutgoingJoinRequest(pwdHiveId));
+                        } finally {
+                            serverCtx.runOnServer(server -> {
+                                if (pwdHostRef[0] != null) {
+                                    HiveMindTestSupport.cleanupPlayers(server, pwdHostRef[0]);
+                                }
+                                ServerPlayer realClient = server.getPlayerList().getPlayer(playerUuid);
+                                if (realClient != null) {
+                                    HiveMindManager.handleJoinHive(realClient, HiveMindData.DEFAULT_HIVE_ID, "");
+                                }
+                            });
+                            reconnect.waitForClientboundPackets();
+                            context.runOnClient(mc -> mc.gui.setScreen(null));
+                        }
                     } finally {
                         context.runOnClient(mc -> mc.getSoundManager().removeListener(soundListener));
                         serverCtx.runOnServer(server -> {
@@ -405,33 +594,41 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         });
                     }
 
-                    // 6. BL-021.23 / TD-013: Unsynced multiplayer session keeps settings screen read-only and blocks Manage Hives
+                    // 6. BL-021.23 / TD-013: Unsynced multiplayer session keeps settings screen read-only and blocks Hives/My Hive tabs
                     context.runOnClient(mc -> {
                         ClientHiveState.reset();
-                        mc.gui.setScreen(new HiveMindSettingsScreen(null, mc.options));
+                        mc.gui.setScreen(new HiveMindSettingsHubScreen(null));
                     });
-                    context.waitForScreen(HiveMindSettingsScreen.class);
+                    context.waitForScreen(HiveMindSettingsHubScreen.class);
                     context.runOnClient(mc -> {
-                        HiveMindSettingsScreen unsyncedScreen = (HiveMindSettingsScreen) mc.gui.screen();
-                        List<AbstractWidget> widgets = collectOptionWidgets(unsyncedScreen);
-                        assertMissingWidgetWithPrefix(widgets, "hivemind.settings.sync_hotbar");
-                        if (hasFooterButton(unsyncedScreen, "hivemind.settings.reset")) {
-                            throw new AssertionError("Unsynced multiplayer settings screen must hide Reset Defaults");
-                        }
-                        String manageLabel = Component.translatable("hivemind.settings.manage_hives").getString();
-                        Button manageBtn = widgets.stream()
-                            .filter(w -> w instanceof Button b && manageLabel.equals(b.getMessage().getString()))
-                            .map(Button.class::cast)
-                            .findFirst()
-                            .orElseThrow(() -> new AssertionError("Expected Manage Hives button in unsynced multiplayer screen"));
-                        if (manageBtn.active) {
-                            throw new AssertionError("Manage Hives button must stay disabled when multiplayer server is unsynced");
-                        }
+                        HiveMindHubScreen unsyncedScreen = (HiveMindHubScreen) mc.gui.screen();
+                        List<AbstractWidget> generalWidgets = collectOptionWidgets(unsyncedScreen);
                         String unsyncedNotice = Component.translatable("hivemind.settings.server_unsynced_notice").getString();
-                        boolean hasUnsyncedNotice = widgets.stream()
-                            .anyMatch(w -> w instanceof MultiLineTextWidget && unsyncedNotice.equals(w.getMessage().getString()));
+                        boolean hasUnsyncedNotice = generalWidgets.stream()
+                            .anyMatch(w -> unsyncedNotice.equals(w.getMessage().getString()));
                         if (!hasUnsyncedNotice) {
                             throw new AssertionError("Expected server_unsynced_notice banner in unsynced multiplayer screen");
+                        }
+                        if (isFooterButtonActive(unsyncedScreen, "hivemind.settings.reset")) {
+                            throw new AssertionError("Unsynced multiplayer settings screen must disable Reset Defaults");
+                        }
+                        String sharingLabel = Component.translatable("hivemind.settings.page.sharing").getString();
+                        unsyncedScreen.children().stream()
+                            .filter(w -> w instanceof Button b && sharingLabel.equals(b.getMessage().getString()))
+                            .map(Button.class::cast)
+                            .findFirst()
+                            .orElseThrow(() -> new AssertionError("Expected Inventory & XP radio tab"))
+                            .onPress(new net.minecraft.client.input.KeyEvent(0, 0, 0));
+                        List<AbstractWidget> widgets = collectOptionWidgets(unsyncedScreen);
+                        assertWidgetInactive(widgets, "hivemind.settings.sync_hotbar");
+                        String hivesLabel = Component.translatable("hivemind.gui.tab.hives").getString();
+                        Button hivesTab = unsyncedScreen.children().stream()
+                            .filter(w -> w instanceof Button b && hivesLabel.equals(b.getMessage().getString()))
+                            .map(Button.class::cast)
+                            .findFirst()
+                            .orElseThrow(() -> new AssertionError("Expected Hives tab in unsynced multiplayer screen"));
+                        if (hivesTab.active) {
+                            throw new AssertionError("Hives tab must stay disabled when multiplayer server is unsynced");
                         }
                         mc.gui.setScreen(null);
                     });
@@ -449,6 +646,28 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
                         throw new AssertionError("All client caches must reset cleanly on server disconnect");
                     }
                 });
+
+                // 8. BL-022.10: Mismatched protocol version must disconnect cleanly during configuration
+                String serverAddress = "localhost:" + serverPort;
+                HiveMindClient.setHandshakeResponseOverrideForTests(new HiveMindHandshakePayload(999, "9.9.9-test"));
+                try {
+                    connectExpectingDisconnect(context, serverAddress, "Hive Mind protocol mismatch", "protocol 999");
+                } finally {
+                    HiveMindClient.setHandshakeResponseOverrideForTests(null);
+                }
+
+                // 9. BL-022.10: Client without Hive Mind handshake channel must disconnect with clear requirement
+                ClientConfigurationNetworking.unregisterGlobalReceiver(HiveMindHandshakePayload.TYPE);
+                try {
+                    connectExpectingDisconnect(
+                        context,
+                        serverAddress,
+                        "This server requires Hive Mind",
+                        HiveMindHandshakePayload.currentModVersion()
+                    );
+                } finally {
+                    HiveMindClient.registerHandshakeReceiver();
+                }
             }
         } finally {
             try {
@@ -466,16 +685,41 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
         }
     }
 
-    private static List<AbstractWidget> collectOptionWidgets(HiveMindSettingsScreen screen) {
-        OptionsList list = null;
+    private static void connectExpectingDisconnect(
+        ClientGameTestContext context,
+        String address,
+        String expectedToken1,
+        String expectedToken2
+    ) {
+        context.runOnClient(mc -> {
+            TitleScreen title = new TitleScreen();
+            mc.gui.setScreen(title);
+            ServerData serverData = new ServerData("localhost", address, ServerData.Type.OTHER);
+            ConnectScreen.startConnecting(title, mc, ServerAddress.parseString(address), serverData, false, null);
+        });
+        context.waitForScreen(DisconnectedScreen.class);
+        context.runOnClient(mc -> {
+            String reason = mc.gui.screen().getNarrationMessage().getString();
+            if (!reason.contains(expectedToken1) || !reason.contains(expectedToken2)) {
+                throw new AssertionError(
+                    "Expected disconnect screen containing [" + expectedToken1 + "] and [" + expectedToken2
+                        + "], got: " + reason
+                );
+            }
+            mc.gui.setScreen(new TitleScreen());
+        });
+    }
+
+    private static List<AbstractWidget> collectOptionWidgets(HiveMindHubScreen screen) {
+        ContainerObjectSelectionList<?> list = null;
         for (var child : screen.children()) {
-            if (child instanceof OptionsList ol) {
+            if (child instanceof ContainerObjectSelectionList<?> ol) {
                 list = ol;
                 break;
             }
         }
         if (list == null) {
-            throw new AssertionError("OptionsList not found");
+            throw new AssertionError("Settings list not found");
         }
         List<AbstractWidget> widgets = new ArrayList<>();
         for (Object obj : list.children()) {
@@ -490,26 +734,26 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
         return widgets;
     }
 
-    private static boolean hasWidgetWithPrefix(List<AbstractWidget> widgets, String translationKey, Object... args) {
+    private static AbstractWidget findWidgetWithPrefix(List<AbstractWidget> widgets, String translationKey, Object... args) {
         String label = Component.translatable(translationKey, args).getString();
         String prefix = label.contains(":") ? label.substring(0, label.indexOf(':')) : label;
         for (AbstractWidget widget : widgets) {
             if (widget.getMessage().getString().startsWith(prefix)) {
-                return true;
+                return widget;
             }
         }
-        return false;
+        throw new AssertionError("Expected widget for key " + translationKey);
     }
 
-    private static void assertHasWidgetWithPrefix(List<AbstractWidget> widgets, String translationKey, Object... args) {
-        if (!hasWidgetWithPrefix(widgets, translationKey, args)) {
-            throw new AssertionError("Expected widget for key " + translationKey);
+    private static void assertWidgetActive(List<AbstractWidget> widgets, String translationKey, Object... args) {
+        if (!findWidgetWithPrefix(widgets, translationKey, args).active) {
+            throw new AssertionError("Expected active widget for key " + translationKey);
         }
     }
 
-    private static void assertMissingWidgetWithPrefix(List<AbstractWidget> widgets, String translationKey, Object... args) {
-        if (hasWidgetWithPrefix(widgets, translationKey, args)) {
-            throw new AssertionError("Did NOT expect widget for key " + translationKey);
+    private static void assertWidgetInactive(List<AbstractWidget> widgets, String translationKey, Object... args) {
+        if (findWidgetWithPrefix(widgets, translationKey, args).active) {
+            throw new AssertionError("Expected inactive widget for key " + translationKey);
         }
     }
 
@@ -518,6 +762,16 @@ public final class DedicatedServerMultiplayerGameTest implements FabricClientGam
         for (var child : screen.children()) {
             if (child instanceof Button button && label.equals(button.getMessage().getString())) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isFooterButtonActive(Screen screen, String translationKey) {
+        String label = Component.translatable(translationKey).getString();
+        for (var child : screen.children()) {
+            if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                return button.active;
             }
         }
         return false;

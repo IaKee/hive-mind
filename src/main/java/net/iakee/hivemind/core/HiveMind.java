@@ -91,6 +91,7 @@ public final class HiveMind {
     private long orphanedEpoch;
     private @Nullable UUID leaderUuid;
     private String leaderName = "";
+    private String displayName = "";
     private HivePrivacyMode privacyMode = HivePrivacyMode.OPEN;
     private String passwordHash = "";
     private final Map<UUID, String> knownMembers = new LinkedHashMap<>();
@@ -165,8 +166,33 @@ public final class HiveMind {
         @Nullable HiveSettings settings,
         Optional<Boolean> managed
     ) {
+        applyManagementFromCodec(
+            leaderUuid,
+            leaderName,
+            "",
+            privacyMode,
+            passwordHash,
+            knownMembers,
+            customSettings,
+            settings,
+            managed
+        );
+    }
+
+    void applyManagementFromCodec(
+        @Nullable UUID leaderUuid,
+        @Nullable String leaderName,
+        @Nullable String displayName,
+        @Nullable HivePrivacyMode privacyMode,
+        @Nullable String passwordHash,
+        Map<UUID, String> knownMembers,
+        boolean customSettings,
+        @Nullable HiveSettings settings,
+        Optional<Boolean> managed
+    ) {
         this.leaderUuid = leaderUuid;
         this.leaderName = leaderName != null ? leaderName : "";
+        this.displayName = displayName != null ? displayName.trim() : "";
         this.privacyMode = privacyMode != null ? privacyMode : HivePrivacyMode.OPEN;
         this.passwordHash = passwordHash != null ? passwordHash : "";
         this.knownMembers.clear();
@@ -201,6 +227,24 @@ public final class HiveMind {
     }
 
     public String getId() {
+        return this.id;
+    }
+
+    public String getDisplayName() {
+        return this.displayName;
+    }
+
+    public void setDisplayName(@Nullable String displayName) {
+        this.displayName = displayName != null ? displayName.trim() : "";
+    }
+
+    public String getDisplayNameOrTeamName() {
+        if (this.displayName != null && !this.displayName.isBlank()) {
+            return this.displayName;
+        }
+        if (this.id.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
+            return this.id.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
+        }
         return this.id;
     }
 

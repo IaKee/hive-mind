@@ -302,7 +302,9 @@ public final class DeathCascadeService {
             names.add(victim.getDisplayName());
         }
 
-        String prefix = settings.comunism() ? "death.hivemind.comunism." : "death.hivemind.starve.";
+        String prefix = settings.comunism() && HiveMindConfig.areHumorousDeathMessagesEnabled()
+            ? "death.hivemind.comunism."
+            : "death.hivemind.starve.";
         Component secondaryName = (secondary != null && secondary != victim) ? secondary.getDisplayName() : null;
         Component result;
         if (names.size() == 1) {
@@ -414,7 +416,9 @@ public final class DeathCascadeService {
             if (captured != null && captured.collectiveStarve()) {
                 return captured.deathMessage();
             }
-            String prefix = settingsFor(victim).comunism() ? "death.hivemind.comunism." : "death.hivemind.starve.";
+            String prefix = settingsFor(victim).comunism() && HiveMindConfig.areHumorousDeathMessagesEnabled()
+                ? "death.hivemind.comunism."
+                : "death.hivemind.starve.";
             Component joined = formatPlayerNameList(List.of(otherName, victimName));
             return secondaryName != null
                 ? HiveMindLang.translatable(prefix + "group.player", joined, secondaryName)

@@ -30,21 +30,17 @@ dependencies {
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 }
 
+dependencyLocking {
+	lockAllConfigurations()
+	lockMode = LockMode.STRICT
+}
+
 test {
 	useJUnitPlatform()
 }
 
 processResources {
 	inputs.property "version", project.version
-
-	// Only the two reviewed languages are release artifacts. The remaining
-	// source files are retained as explicitly experimental translation drafts.
-	exclude { details ->
-		if (!details.path.startsWith("assets/hivemind/lang/")) {
-			return false
-		}
-		return details.name != "en_us.json" && details.name != "pt_br.json"
-	}
 
 	filesMatching("fabric.mod.json") {
 		expand "version": inputs.properties.version

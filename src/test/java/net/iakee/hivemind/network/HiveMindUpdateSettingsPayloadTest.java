@@ -120,6 +120,7 @@ class HiveMindUpdateSettingsPayloadTest {
         assertEquals(net.iakee.hivemind.config.DefaultHiveJoinMode.SELECTED, decodedCfg.defaultHiveJoinMode());
         assertEquals("Alex, Steve", decodedCfg.defaultHiveMembers());
         assertTrue(decodedCfg.allowNoHive());
+        assertEquals(HiveMindUpdateWorldHiveConfigPayload.ALL_FIELDS, decodedCfg.changedFields());
 
         long customMask = net.iakee.hivemind.config.HiveSettings.parseSlotMask("0-4,18-26");
         net.iakee.hivemind.config.HiveMindConfig.SlotSyncState slotState = new net.iakee.hivemind.config.HiveMindConfig.SlotSyncState(
@@ -139,6 +140,41 @@ class HiveMindUpdateSettingsPayloadTest {
         assertFalse(merged.syncMainHand());
         assertTrue(merged.syncHelmet());
         assertFalse(merged.syncChestplate());
+
+        HiveMindConfig.SlotSyncState baseline = HiveMindConfig.SlotSyncState.DEFAULTS;
+        HiveMindConfig.SlotSyncState editorDraft = baseline
+            .withInventorySlotSynced(0, false)
+            .withSetting(HiveMindConfig.KEY_SYNC_HELMET, false);
+        HiveMindUpdateSettingsPayload concurrentDelta = roundTrip(
+            HiveMindUpdateSettingsPayload.slotSyncDelta("custom-1", baseline, editorDraft)
+        );
+        assertEquals(1L, concurrentDelta.changedInventorySlotsMask());
+        assertEquals(HiveMindUpdateSettingsPayload.SLOT_HELMET, concurrentDelta.changedEquipmentMask());
+
+        HiveSettings concurrentlyUpdated = HiveSettings.defaults()
+            .withInventorySlotSynced(1, false)
+            .withBooleanSetting(HiveMindConfig.KEY_SYNC_OFF_HAND, true);
+        HiveSettings concurrentlyMerged = concurrentDelta.applyTo(concurrentlyUpdated);
+        assertFalse(concurrentlyMerged.slotSyncState().isInventorySlotSynced(0));
+        assertFalse(concurrentlyMerged.slotSyncState().isInventorySlotSynced(1));
+        assertTrue(concurrentlyMerged.syncOffHand());
+        assertFalse(concurrentlyMerged.syncHelmet());
+
+        HiveMindUpdateWorldHiveConfigPayload nameOnly = new HiveMindUpdateWorldHiveConfigPayload(
+            true,
+            "ConcurrentName",
+            net.iakee.hivemind.config.DefaultHiveJoinMode.EVERYONE,
+            "stale-member",
+            false,
+            true,
+            HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_NAME
+        );
+        FriendlyByteBuf nameOnlyBuf = new FriendlyByteBuf(Unpooled.buffer());
+        HiveMindUpdateWorldHiveConfigPayload.STREAM_CODEC.encode(nameOnlyBuf, nameOnly);
+        HiveMindUpdateWorldHiveConfigPayload decodedNameOnly =
+            HiveMindUpdateWorldHiveConfigPayload.STREAM_CODEC.decode(nameOnlyBuf);
+        assertEquals(HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_NAME, decodedNameOnly.changedFields());
+        assertEquals("ConcurrentName", decodedNameOnly.defaultHiveName());
 
         net.iakee.hivemind.network.HiveMindOpenSlotGridPayload openGridPayload =
             new net.iakee.hivemind.network.HiveMindOpenSlotGridPayload("custom-1", "Builders", merged);

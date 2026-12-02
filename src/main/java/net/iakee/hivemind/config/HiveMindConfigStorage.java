@@ -37,6 +37,8 @@ public final class HiveMindConfigStorage {
         DefaultHiveJoinMode defaultHiveJoinMode,
         String defaultHiveMembers,
         boolean allowNoHive,
+        boolean showKofiButton,
+        boolean humorousDeathMessages,
         boolean invalidAffinityResetPending,
         boolean resaveNeeded
     ) {
@@ -52,6 +54,8 @@ public final class HiveMindConfigStorage {
                 HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
                 DefaultHiveJoinMode.EVERYONE,
                 "",
+                true,
+                true,
                 false,
                 invalidAffinityResetPending,
                 resaveNeeded
@@ -163,7 +167,9 @@ public final class HiveMindConfigStorage {
         String defaultHiveMembers = HiveMindConfig.sanitizeDefaultHiveMembers(
             props.getProperty(HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS)
         );
-        boolean allowNoHive = parseBoolean(props, HiveMindConfig.KEY_ALLOW_NO_HIVE, false);
+        boolean allowNoHive = parseBoolean(props, HiveMindConfig.KEY_ALLOW_NO_HIVE, true);
+        boolean showKofiButton = parseBoolean(props, HiveMindConfig.KEY_SHOW_KOFI_BUTTON, true);
+        boolean humorousDeathMessages = parseBoolean(props, HiveMindConfig.KEY_HUMOROUS_DEATH_MESSAGES, false);
 
         HiveSettings settings = new HiveSettings(
             sharedKnockback,
@@ -206,6 +212,8 @@ public final class HiveMindConfigStorage {
             defaultHiveJoinMode,
             defaultHiveMembers,
             allowNoHive,
+            showKofiButton,
+            humorousDeathMessages,
             invalidAffinityResetPending,
             resaveNeeded
         );
@@ -218,6 +226,8 @@ public final class HiveMindConfigStorage {
             HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
             DefaultHiveJoinMode.EVERYONE,
             "",
+            true,
+            true,
             false
         );
     }
@@ -229,6 +239,49 @@ public final class HiveMindConfigStorage {
         DefaultHiveJoinMode defaultHiveJoinMode,
         String defaultHiveMembers,
         boolean allowNoHive
+    ) {
+        return toProperties(
+            settings,
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            true,
+            false
+        );
+    }
+
+    public static Properties toProperties(
+        HiveSettings settings,
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
+        boolean showKofiButton
+    ) {
+        return toProperties(
+            settings,
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            showKofiButton,
+            false
+        );
+    }
+
+    public static Properties toProperties(
+        HiveSettings settings,
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
+        boolean showKofiButton,
+        boolean humorousDeathMessages
     ) {
         HiveSettings s = settings != null ? settings.sanitized() : HiveSettings.defaults();
         Properties props = new Properties();
@@ -271,6 +324,8 @@ public final class HiveMindConfigStorage {
         );
         props.setProperty(HiveMindConfig.KEY_DEFAULT_HIVE_MEMBERS, HiveMindConfig.sanitizeDefaultHiveMembers(defaultHiveMembers));
         props.setProperty(HiveMindConfig.KEY_ALLOW_NO_HIVE, Boolean.toString(allowNoHive));
+        props.setProperty(HiveMindConfig.KEY_SHOW_KOFI_BUTTON, Boolean.toString(showKofiButton));
+        props.setProperty(HiveMindConfig.KEY_HUMOROUS_DEATH_MESSAGES, Boolean.toString(humorousDeathMessages));
         return props;
     }
 
@@ -311,6 +366,43 @@ public final class HiveMindConfigStorage {
         } catch (IOException e) {
             String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             HiveMindMod.LOGGER.warn("Failed to save config at {}", normalized, e);
+            return new SaveResult(false, message);
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /** Restores the last known-good backup without replacing that backup with the corrupt primary file. */
+    public static SaveResult restoreBackup(Path configPath) {
+        Path normalized = configPath.toAbsolutePath();
+        Path backup = getBackupPath(normalized);
+        Path parent = normalized.getParent();
+        Path tempFile = null;
+        try {
+            if (!Files.isRegularFile(backup)) {
+                return new SaveResult(false, "Backup does not exist: " + backup);
+            }
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            tempFile = parent != null
+                ? Files.createTempFile(parent, normalized.getFileName().toString() + ".restore.", ".tmp")
+                : Files.createTempFile(normalized.getFileName().toString() + ".restore.", ".tmp");
+            Files.copy(backup, tempFile, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tempFile, normalized, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException | AccessDeniedException atomicFailure) {
+                Files.move(tempFile, normalized, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return new SaveResult(true, null);
+        } catch (IOException e) {
+            String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            HiveMindMod.LOGGER.warn("Failed to restore config backup {} to {}", backup, normalized, e);
             return new SaveResult(false, message);
         } finally {
             if (tempFile != null) {

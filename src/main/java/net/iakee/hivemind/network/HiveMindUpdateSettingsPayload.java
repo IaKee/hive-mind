@@ -24,8 +24,18 @@ public record HiveMindUpdateSettingsPayload(
     HiveMindConfig.MobSoundFilter mobSoundFilter,
     HiveMindConfig.MultiMemberScalingMode scalingMode,
     HiveInvitePermission invitePermission,
-    HiveSettings settings
+    HiveSettings settings,
+    long changedInventorySlotsMask,
+    int changedEquipmentMask
 ) implements CustomPacketPayload {
+    public static final int SLOT_MAIN_HAND = 1;
+    public static final int SLOT_OFF_HAND = 1 << 1;
+    public static final int SLOT_HELMET = 1 << 2;
+    public static final int SLOT_CHESTPLATE = 1 << 3;
+    public static final int SLOT_LEGGINGS = 1 << 4;
+    public static final int SLOT_BOOTS = 1 << 5;
+    public static final int ALL_EQUIPMENT_SLOTS = (1 << 6) - 1;
+
     public enum Operation {
         REPLACE_ALL,
         RESET_DEFAULTS,
@@ -43,6 +53,34 @@ public record HiveMindUpdateSettingsPayload(
 
     public static final StreamCodec<FriendlyByteBuf, HiveMindUpdateSettingsPayload> STREAM_CODEC =
         CustomPacketPayload.codec(HiveMindUpdateSettingsPayload::write, HiveMindUpdateSettingsPayload::read);
+
+    public HiveMindUpdateSettingsPayload(
+        String targetHiveId,
+        Operation operation,
+        String settingKey,
+        boolean boolValue,
+        int intValue,
+        float floatValue,
+        HiveMindConfig.MobSoundFilter mobSoundFilter,
+        HiveMindConfig.MultiMemberScalingMode scalingMode,
+        HiveInvitePermission invitePermission,
+        HiveSettings settings
+    ) {
+        this(
+            targetHiveId,
+            operation,
+            settingKey,
+            boolValue,
+            intValue,
+            floatValue,
+            mobSoundFilter,
+            scalingMode,
+            invitePermission,
+            settings,
+            HiveMindConfig.ALL_INVENTORY_SLOTS_MASK,
+            ALL_EQUIPMENT_SLOTS
+        );
+    }
 
     public HiveMindUpdateSettingsPayload(
         String targetHiveId,
@@ -214,7 +252,43 @@ public record HiveMindUpdateSettingsPayload(
             HiveMindConfig.MobSoundFilter.ALL,
             HiveMindConfig.MultiMemberScalingMode.CAP_1X,
             HiveInvitePermission.ANY_MEMBER,
-            HiveSettings.defaults().withSlotSyncState(clean)
+            HiveSettings.defaults().withSlotSyncState(clean),
+            HiveMindConfig.ALL_INVENTORY_SLOTS_MASK,
+            ALL_EQUIPMENT_SLOTS
+        );
+    }
+
+    /**
+     * Builds an atomic slot-grid delta. Only fields changed relative to {@code baseline} are applied by the server,
+     * so a second editor changing another slot cannot be overwritten by a stale full-grid snapshot.
+     */
+    public static HiveMindUpdateSettingsPayload slotSyncDelta(
+        String targetHiveId,
+        HiveMindConfig.SlotSyncState baseline,
+        HiveMindConfig.SlotSyncState draft
+    ) {
+        HiveMindConfig.SlotSyncState before = baseline != null ? baseline : HiveMindConfig.SlotSyncState.DEFAULTS;
+        HiveMindConfig.SlotSyncState after = draft != null ? draft : before;
+        int equipmentMask = 0;
+        if (before.syncMainHand() != after.syncMainHand()) equipmentMask |= SLOT_MAIN_HAND;
+        if (before.syncOffHand() != after.syncOffHand()) equipmentMask |= SLOT_OFF_HAND;
+        if (before.syncHelmet() != after.syncHelmet()) equipmentMask |= SLOT_HELMET;
+        if (before.syncChestplate() != after.syncChestplate()) equipmentMask |= SLOT_CHESTPLATE;
+        if (before.syncLeggings() != after.syncLeggings()) equipmentMask |= SLOT_LEGGINGS;
+        if (before.syncBoots() != after.syncBoots()) equipmentMask |= SLOT_BOOTS;
+        return new HiveMindUpdateSettingsPayload(
+            targetHiveId,
+            Operation.SET_SLOT_SYNC,
+            HiveMindConfig.KEY_SYNCED_INVENTORY_SLOTS,
+            false,
+            0,
+            0.0F,
+            HiveMindConfig.MobSoundFilter.ALL,
+            HiveMindConfig.MultiMemberScalingMode.CAP_1X,
+            HiveInvitePermission.ANY_MEMBER,
+            HiveSettings.defaults().withSlotSyncState(after),
+            (before.syncedInventorySlotsMask() ^ after.syncedInventorySlotsMask()) & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK,
+            equipmentMask
         );
     }
 
@@ -229,8 +303,33 @@ public record HiveMindUpdateSettingsPayload(
             case SET_MOB_SOUND_FILTER -> base.withSharedMobSoundFilter(this.mobSoundFilter).sanitized();
             case SET_SCALING_MODE -> base.withScalingModeSetting(this.settingKey, this.scalingMode).sanitized();
             case SET_INVITE_PERMISSION -> base.withInvitePermission(this.invitePermission).sanitized();
-            case SET_SLOT_SYNC -> base.withSlotSyncState(this.settings != null ? this.settings.slotSyncState() : HiveMindConfig.SlotSyncState.DEFAULTS).sanitized();
+            case SET_SLOT_SYNC -> applySlotSyncDelta(base);
         };
+    }
+
+    private HiveSettings applySlotSyncDelta(HiveSettings base) {
+        HiveMindConfig.SlotSyncState current = base.slotSyncState();
+        HiveMindConfig.SlotSyncState desired = this.settings != null
+            ? this.settings.slotSyncState()
+            : HiveMindConfig.SlotSyncState.DEFAULTS;
+        long changedInventory = this.changedInventorySlotsMask & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK;
+        int changedEquipment = this.changedEquipmentMask & ALL_EQUIPMENT_SLOTS;
+        long mergedInventory = (current.syncedInventorySlotsMask() & ~changedInventory)
+            | (desired.syncedInventorySlotsMask() & changedInventory);
+        HiveMindConfig.SlotSyncState merged = new HiveMindConfig.SlotSyncState(
+            mergedInventory,
+            choose(changedEquipment, SLOT_MAIN_HAND, current.syncMainHand(), desired.syncMainHand()),
+            choose(changedEquipment, SLOT_OFF_HAND, current.syncOffHand(), desired.syncOffHand()),
+            choose(changedEquipment, SLOT_HELMET, current.syncHelmet(), desired.syncHelmet()),
+            choose(changedEquipment, SLOT_CHESTPLATE, current.syncChestplate(), desired.syncChestplate()),
+            choose(changedEquipment, SLOT_LEGGINGS, current.syncLeggings(), desired.syncLeggings()),
+            choose(changedEquipment, SLOT_BOOTS, current.syncBoots(), desired.syncBoots())
+        );
+        return base.withSlotSyncState(merged).sanitized();
+    }
+
+    private static boolean choose(int changedMask, int field, boolean current, boolean desired) {
+        return (changedMask & field) != 0 ? desired : current;
     }
 
     private static HiveMindUpdateSettingsPayload read(FriendlyByteBuf in) {
@@ -266,9 +365,33 @@ public record HiveMindUpdateSettingsPayload(
                     in.readBoolean(),
                     in.readBoolean(),
                     in.readBoolean()
-                )
+                ),
+                in.readLong(),
+                in.readVarInt()
             );
         };
+    }
+
+    private static HiveMindUpdateSettingsPayload slotSyncDelta(
+        String targetHiveId,
+        HiveMindConfig.SlotSyncState desired,
+        long changedInventorySlotsMask,
+        int changedEquipmentMask
+    ) {
+        return new HiveMindUpdateSettingsPayload(
+            targetHiveId,
+            Operation.SET_SLOT_SYNC,
+            HiveMindConfig.KEY_SYNCED_INVENTORY_SLOTS,
+            false,
+            0,
+            0.0F,
+            HiveMindConfig.MobSoundFilter.ALL,
+            HiveMindConfig.MultiMemberScalingMode.CAP_1X,
+            HiveInvitePermission.ANY_MEMBER,
+            HiveSettings.defaults().withSlotSyncState(desired),
+            changedInventorySlotsMask,
+            changedEquipmentMask
+        );
     }
 
     private void write(FriendlyByteBuf out) {
@@ -314,6 +437,8 @@ public record HiveMindUpdateSettingsPayload(
                 out.writeBoolean(slots.syncChestplate());
                 out.writeBoolean(slots.syncLeggings());
                 out.writeBoolean(slots.syncBoots());
+                out.writeLong(this.changedInventorySlotsMask & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK);
+                out.writeVarInt(this.changedEquipmentMask & ALL_EQUIPMENT_SLOTS);
             }
         }
     }

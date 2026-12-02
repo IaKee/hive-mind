@@ -7,6 +7,7 @@ const langDir = path.join(root, "src", "main", "resources", "assets", "hivemind"
 const referenceFile = path.join(langDir, "en_us.json");
 const googleEndpoint = "https://translate.googleapis.com/translate_a/single";
 const dryRun = process.argv.includes("--dry-run");
+const englishFallback = process.argv.includes("--english-fallback");
 const onlyArgument = process.argv.find((argument) => argument.startsWith("--only="));
 const onlyLocales = onlyArgument
   ? new Set(onlyArgument.slice("--only=".length).split(",").filter(Boolean))
@@ -361,7 +362,7 @@ for (const file of files) {
     console.log(reports.at(-1));
     continue;
   }
-  if (manualOnlyLocales.has(locale)) {
+  if (manualOnlyLocales.has(locale) && !englishFallback) {
     unresolved.push(`${locale}: ${missing.length} key(s)`);
     console.warn(`${locale}: requires a manual constructed-language translation; left unchanged.`);
     continue;
@@ -375,7 +376,7 @@ for (const file of files) {
     : null;
   const translatedValues = localSource
     ? missing.map((key) => localSourceDocument[key])
-    : noNetworkLocales.has(locale)
+    : englishFallback || noNetworkLocales.has(locale)
       ? sourceValues
       : await translateBatch(sourceValues, target);
   for (let index = 0; index < missing.length; index++) {
@@ -384,9 +385,11 @@ for (const file of files) {
 
   const ordered = Object.fromEntries(referenceKeys.map((key) => [key, document[key]]));
   if (!dryRun) fs.writeFileSync(filePath, serialize(ordered, locale), "utf8");
-  reports.push(`${locale}: ${missing.length} key(s) via ${localSource ? `local/${localSource}` : noNetworkLocales.has(locale) ? "local fallback" : `google/${target}`}`);
+  reports.push(`${locale}: ${missing.length} key(s) via ${localSource ? `local/${localSource}` : englishFallback || noNetworkLocales.has(locale) ? "English fallback" : `google/${target}`}`);
   console.log(reports.at(-1));
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  if (!localSource && !englishFallback && !noNetworkLocales.has(locale)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
 }
 
 console.log(`${dryRun ? "Would update" : "Updated"} ${reports.length} locale(s).`);

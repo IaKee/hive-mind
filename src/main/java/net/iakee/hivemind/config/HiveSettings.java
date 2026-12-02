@@ -1,6 +1,7 @@
 package net.iakee.hivemind.config;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.iakee.hivemind.config.HiveMindConfig.MobSoundFilter;
 import net.iakee.hivemind.config.HiveMindConfig.MultiMemberScalingMode;
@@ -110,7 +111,7 @@ public record HiveSettings(
             syncMainHand,
             syncOffHand,
             sharedStorage,
-            HiveInvitePermission.ANY_MEMBER,
+            HiveInvitePermission.LEADER_ONLY,
             syncHotbar ? HiveMindConfig.ALL_INVENTORY_SLOTS_MASK : HiveMindConfig.MAIN_INVENTORY_SLOT_MASK
         );
     }
@@ -182,6 +183,15 @@ public record HiveSettings(
         );
     }
 
+    /**
+     * Reads like {@code optionalFieldOf(name, defaultValue)} but always writes the value. DFU's
+     * {@code optionalFieldOf} omits values equal to the default when encoding, so changing a default later
+     * would silently rewrite every saved Hive that happened to match the old one (BL-022.04).
+     */
+    public static <A> MapCodec<A> persisted(Codec<A> codec, String name, A defaultValue) {
+        return codec.optionalFieldOf(name).xmap(value -> value.orElse(defaultValue), Optional::of);
+    }
+
     private record SlotGroup(
         boolean syncHotbar,
         boolean syncMainHand,
@@ -193,13 +203,13 @@ public record HiveSettings(
         Optional<Long> syncedInventorySlotsMask
     ) {
         static final Codec<SlotGroup> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.BOOL.optionalFieldOf("sync_hotbar", true).forGetter(SlotGroup::syncHotbar),
-            Codec.BOOL.optionalFieldOf("sync_main_hand", false).forGetter(SlotGroup::syncMainHand),
-            Codec.BOOL.optionalFieldOf("sync_off_hand", false).forGetter(SlotGroup::syncOffHand),
-            Codec.BOOL.optionalFieldOf("sync_helmet", true).forGetter(SlotGroup::syncHelmet),
-            Codec.BOOL.optionalFieldOf("sync_chestplate", true).forGetter(SlotGroup::syncChestplate),
-            Codec.BOOL.optionalFieldOf("sync_leggings", true).forGetter(SlotGroup::syncLeggings),
-            Codec.BOOL.optionalFieldOf("sync_boots", true).forGetter(SlotGroup::syncBoots),
+            persisted(Codec.BOOL, "sync_hotbar", true).forGetter(SlotGroup::syncHotbar),
+            persisted(Codec.BOOL, "sync_main_hand", false).forGetter(SlotGroup::syncMainHand),
+            persisted(Codec.BOOL, "sync_off_hand", false).forGetter(SlotGroup::syncOffHand),
+            persisted(Codec.BOOL, "sync_helmet", true).forGetter(SlotGroup::syncHelmet),
+            persisted(Codec.BOOL, "sync_chestplate", true).forGetter(SlotGroup::syncChestplate),
+            persisted(Codec.BOOL, "sync_leggings", true).forGetter(SlotGroup::syncLeggings),
+            persisted(Codec.BOOL, "sync_boots", true).forGetter(SlotGroup::syncBoots),
             Codec.LONG.optionalFieldOf("synced_inventory_slots_mask").forGetter(SlotGroup::syncedInventorySlotsMask)
         ).apply(instance, SlotGroup::new));
     }
@@ -220,15 +230,15 @@ public record HiveSettings(
             MultiMemberScalingMode::configValue
         );
         static final Codec<CombatDeathGroup> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.BOOL.optionalFieldOf("shared_knockback", true).forGetter(CombatDeathGroup::sharedKnockback),
-            Codec.BOOL.optionalFieldOf("friendly_pets", true).forGetter(CombatDeathGroup::friendlyPets),
-            SCALING_CODEC.optionalFieldOf("lava_damage_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::lavaDamageMode),
-            SCALING_CODEC.optionalFieldOf("underwater_breath_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::underwaterBreathMode),
-            SCALING_CODEC.optionalFieldOf("dot_damage_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::dotDamageMode),
-            Codec.BOOL.optionalFieldOf("exclude_creative_from_death", true).forGetter(CombatDeathGroup::excludeCreativeFromDeath),
-            Codec.BOOL.optionalFieldOf("wipe_creative_inventory_on_death", true).forGetter(CombatDeathGroup::wipeCreativeInventoryOnDeath),
-            Codec.BOOL.optionalFieldOf("random_death_loot", true).forGetter(CombatDeathGroup::randomDeathLoot),
-            Codec.BOOL.optionalFieldOf("comunism", false).forGetter(CombatDeathGroup::comunism)
+            persisted(Codec.BOOL, "shared_knockback", true).forGetter(CombatDeathGroup::sharedKnockback),
+            persisted(Codec.BOOL, "friendly_pets", true).forGetter(CombatDeathGroup::friendlyPets),
+            persisted(SCALING_CODEC, "lava_damage_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::lavaDamageMode),
+            persisted(SCALING_CODEC, "underwater_breath_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::underwaterBreathMode),
+            persisted(SCALING_CODEC, "dot_damage_mode", MultiMemberScalingMode.CAP_1X).forGetter(CombatDeathGroup::dotDamageMode),
+            persisted(Codec.BOOL, "exclude_creative_from_death", true).forGetter(CombatDeathGroup::excludeCreativeFromDeath),
+            persisted(Codec.BOOL, "wipe_creative_inventory_on_death", true).forGetter(CombatDeathGroup::wipeCreativeInventoryOnDeath),
+            persisted(Codec.BOOL, "random_death_loot", true).forGetter(CombatDeathGroup::randomDeathLoot),
+            persisted(Codec.BOOL, "comunism", false).forGetter(CombatDeathGroup::comunism)
         ).apply(instance, CombatDeathGroup::new));
     }
 
@@ -251,27 +261,27 @@ public record HiveSettings(
             MobSoundFilter::configValue
         );
         static final Codec<ProgressionAudioGroup> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.FLOAT.optionalFieldOf("hunger_weight", 1.0F).forGetter(ProgressionAudioGroup::hungerWeight),
-            Codec.FLOAT.optionalFieldOf("xp_weight", 1.0F).forGetter(ProgressionAudioGroup::xpWeight),
-            Codec.INT.optionalFieldOf("affinity", HiveMindConfig.MAX_AFFINITY).forGetter(ProgressionAudioGroup::affinity),
-            Codec.BOOL.optionalFieldOf("sync_effects", true).forGetter(ProgressionAudioGroup::syncEffects),
-            Codec.BOOL.optionalFieldOf("sync_advancements", true).forGetter(ProgressionAudioGroup::syncAdvancements),
-            Codec.BOOL.optionalFieldOf("shared_ender_pearl", true).forGetter(ProgressionAudioGroup::sharedEnderPearl),
-            Codec.BOOL.optionalFieldOf("shared_portals", true).forGetter(ProgressionAudioGroup::sharedPortals),
-            Codec.BOOL.optionalFieldOf("underwater_muffle", true).forGetter(ProgressionAudioGroup::underwaterMuffle),
-            Codec.BOOL.optionalFieldOf("shared_mob_sounds", true).forGetter(ProgressionAudioGroup::sharedMobSounds),
-            SOUND_FILTER_CODEC.optionalFieldOf("shared_mob_sound_filter", MobSoundFilter.ALL).forGetter(ProgressionAudioGroup::sharedMobSoundFilter),
-            Codec.INT.optionalFieldOf("shared_mob_sound_volume", HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME).forGetter(ProgressionAudioGroup::sharedMobSoundVolume),
-            Codec.BOOL.optionalFieldOf("shared_cave_sounds", true).forGetter(ProgressionAudioGroup::sharedCaveSounds)
+            persisted(Codec.FLOAT, "hunger_weight", 1.0F).forGetter(ProgressionAudioGroup::hungerWeight),
+            persisted(Codec.FLOAT, "xp_weight", 1.0F).forGetter(ProgressionAudioGroup::xpWeight),
+            persisted(Codec.INT, "affinity", HiveMindConfig.MAX_AFFINITY).forGetter(ProgressionAudioGroup::affinity),
+            persisted(Codec.BOOL, "sync_effects", true).forGetter(ProgressionAudioGroup::syncEffects),
+            persisted(Codec.BOOL, "sync_advancements", true).forGetter(ProgressionAudioGroup::syncAdvancements),
+            persisted(Codec.BOOL, "shared_ender_pearl", true).forGetter(ProgressionAudioGroup::sharedEnderPearl),
+            persisted(Codec.BOOL, "shared_portals", true).forGetter(ProgressionAudioGroup::sharedPortals),
+            persisted(Codec.BOOL, "underwater_muffle", true).forGetter(ProgressionAudioGroup::underwaterMuffle),
+            persisted(Codec.BOOL, "shared_mob_sounds", true).forGetter(ProgressionAudioGroup::sharedMobSounds),
+            persisted(SOUND_FILTER_CODEC, "shared_mob_sound_filter", MobSoundFilter.ALL).forGetter(ProgressionAudioGroup::sharedMobSoundFilter),
+            persisted(Codec.INT, "shared_mob_sound_volume", HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME).forGetter(ProgressionAudioGroup::sharedMobSoundVolume),
+            persisted(Codec.BOOL, "shared_cave_sounds", true).forGetter(ProgressionAudioGroup::sharedCaveSounds)
         ).apply(instance, ProgressionAudioGroup::new));
     }
 
     public static final Codec<HiveSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-        SlotGroup.CODEC.optionalFieldOf("slots", new SlotGroup(true, false, false, true, true, true, true, Optional.of(HiveMindConfig.ALL_INVENTORY_SLOTS_MASK))).forGetter(HiveSettings::toSlotGroup),
-        CombatDeathGroup.CODEC.optionalFieldOf("combat_death", new CombatDeathGroup(true, true, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, true, true, true, false)).forGetter(HiveSettings::toCombatDeathGroup),
-        ProgressionAudioGroup.CODEC.optionalFieldOf("progression_audio", new ProgressionAudioGroup(1.0F, 1.0F, HiveMindConfig.MAX_AFFINITY, true, true, true, true, true, true, MobSoundFilter.ALL, HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME, true)).forGetter(HiveSettings::toProgressionAudioGroup),
-        Codec.BOOL.optionalFieldOf("shared_storage", false).forGetter(HiveSettings::sharedStorage),
-        HiveInvitePermission.CODEC.optionalFieldOf("invite_permission", HiveInvitePermission.ANY_MEMBER).forGetter(HiveSettings::invitePermission)
+        persisted(SlotGroup.CODEC, "slots", new SlotGroup(true, false, false, true, true, true, true, Optional.of(HiveMindConfig.ALL_INVENTORY_SLOTS_MASK))).forGetter(HiveSettings::toSlotGroup),
+        persisted(CombatDeathGroup.CODEC, "combat_death", new CombatDeathGroup(true, true, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, MultiMemberScalingMode.CAP_1X, true, true, true, false)).forGetter(HiveSettings::toCombatDeathGroup),
+        persisted(ProgressionAudioGroup.CODEC, "progression_audio", new ProgressionAudioGroup(1.0F, 1.0F, HiveMindConfig.MAX_AFFINITY, true, true, true, true, true, true, MobSoundFilter.ALL, HiveMindConfig.MAX_SHARED_MOB_SOUND_VOLUME, true)).forGetter(HiveSettings::toProgressionAudioGroup),
+        persisted(Codec.BOOL, "shared_storage", false).forGetter(HiveSettings::sharedStorage),
+        persisted(HiveInvitePermission.CODEC, "invite_permission", HiveInvitePermission.LEADER_ONLY).forGetter(HiveSettings::invitePermission)
     ).apply(instance, HiveSettings::fromGroups));
 
     public static final StreamCodec<FriendlyByteBuf, HiveSettings> STREAM_CODEC = StreamCodec.of(
@@ -310,7 +320,7 @@ public record HiveSettings(
             false,
             false,
             false,
-            HiveInvitePermission.ANY_MEMBER,
+            HiveInvitePermission.LEADER_ONLY,
             HiveMindConfig.ALL_INVENTORY_SLOTS_MASK
         );
     }
@@ -399,7 +409,7 @@ public record HiveSettings(
             slots.syncMainHand(),
             slots.syncOffHand(),
             sharedStorage,
-            invitePermission != null ? invitePermission : HiveInvitePermission.ANY_MEMBER,
+            invitePermission != null ? invitePermission : HiveInvitePermission.LEADER_ONLY,
             slotMask
         ).sanitized();
     }
@@ -417,7 +427,7 @@ public record HiveSettings(
         MultiMemberScalingMode cleanLava = this.lavaDamageMode != null ? this.lavaDamageMode : MultiMemberScalingMode.CAP_1X;
         MultiMemberScalingMode cleanBreath = this.underwaterBreathMode != null ? this.underwaterBreathMode : MultiMemberScalingMode.CAP_1X;
         MultiMemberScalingMode cleanDot = this.dotDamageMode != null ? this.dotDamageMode : MultiMemberScalingMode.CAP_1X;
-        HiveInvitePermission cleanInvitePermission = this.invitePermission != null ? this.invitePermission : HiveInvitePermission.ANY_MEMBER;
+        HiveInvitePermission cleanInvitePermission = this.invitePermission != null ? this.invitePermission : HiveInvitePermission.LEADER_ONLY;
         long cleanSlotMask = this.syncedInventorySlotsMask & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK;
         boolean cleanSyncHotbar = (cleanSlotMask & HiveMindConfig.HOTBAR_SLOT_MASK) != 0L;
         return new HiveSettings(
@@ -528,7 +538,7 @@ public record HiveSettings(
         boolean sharedStorage = in.readBoolean();
         HiveInvitePermission[] perms = HiveInvitePermission.values();
         int permOrd = in.readVarInt();
-        HiveInvitePermission invitePermission = (permOrd >= 0 && permOrd < perms.length) ? perms[permOrd] : HiveInvitePermission.ANY_MEMBER;
+        HiveInvitePermission invitePermission = (permOrd >= 0 && permOrd < perms.length) ? perms[permOrd] : HiveInvitePermission.LEADER_ONLY;
         long syncedInventorySlotsMask = in.readLong() & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK;
         return new HiveSettings(
             sharedKnockback,
@@ -578,7 +588,8 @@ public record HiveSettings(
     }
 
     public boolean isMainHandSynced() {
-        return this.syncMainHand && (this.syncedInventorySlotsMask & HiveMindConfig.HOTBAR_SLOT_MASK) != 0L;
+        return this.syncMainHand
+            && (this.syncedInventorySlotsMask & HiveMindConfig.HOTBAR_SLOT_MASK) == HiveMindConfig.HOTBAR_SLOT_MASK;
     }
 
     public boolean isInventorySlotSynced(int slot) {
@@ -821,7 +832,7 @@ public record HiveSettings(
     }
 
     public HiveSettings withInvitePermission(HiveInvitePermission permission) {
-        return new HiveSettings(this.sharedKnockback, this.sharedEnderPearl, this.sharedPortals, this.underwaterMuffle, this.sharedMobSounds, this.sharedMobSoundFilter, this.sharedMobSoundVolume, this.sharedCaveSounds, this.lavaDamageMode, this.underwaterBreathMode, this.dotDamageMode, this.comunism, this.friendlyPets, this.excludeCreativeFromDeath, this.wipeCreativeInventoryOnDeath, this.randomDeathLoot, this.hungerWeight, this.xpWeight, this.affinity, this.syncEffects, this.syncAdvancements, this.syncHotbar, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots, this.syncMainHand, this.syncOffHand, this.sharedStorage, permission != null ? permission : HiveInvitePermission.ANY_MEMBER, this.syncedInventorySlotsMask);
+        return new HiveSettings(this.sharedKnockback, this.sharedEnderPearl, this.sharedPortals, this.underwaterMuffle, this.sharedMobSounds, this.sharedMobSoundFilter, this.sharedMobSoundVolume, this.sharedCaveSounds, this.lavaDamageMode, this.underwaterBreathMode, this.dotDamageMode, this.comunism, this.friendlyPets, this.excludeCreativeFromDeath, this.wipeCreativeInventoryOnDeath, this.randomDeathLoot, this.hungerWeight, this.xpWeight, this.affinity, this.syncEffects, this.syncAdvancements, this.syncHotbar, this.syncHelmet, this.syncChestplate, this.syncLeggings, this.syncBoots, this.syncMainHand, this.syncOffHand, this.sharedStorage, permission != null ? permission : HiveInvitePermission.LEADER_ONLY, this.syncedInventorySlotsMask);
     }
 
     public HiveSettings withSharedMobSoundFilter(MobSoundFilter filter) {

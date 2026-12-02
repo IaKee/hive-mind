@@ -18,6 +18,7 @@ import net.iakee.hivemind.core.HiveMindLang;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.core.service.HiveCleanupService;
 import net.iakee.hivemind.core.service.HiveManagementService;
+import net.iakee.hivemind.core.service.HiveWorldBackupService;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindOpenSlotGridPayload;
 import net.minecraft.commands.CommandSourceStack;
@@ -50,6 +51,8 @@ public final class HiveMindCommand {
             dispatcher.register(
                 Commands.literal("hivemind")
                     .requires(HiveMindCommand::canUseCommands)
+                    .executes(HiveMindCommand::executeHelp)
+                    .then(Commands.literal("help").executes(HiveMindCommand::executeHelp))
                     .then(Commands.literal("status").executes(HiveMindCommand::executeStatus))
                     .then(Commands.literal("list").executes(HiveMindCommand::executeList))
                     .then(buildSettingsCommand())
@@ -116,6 +119,7 @@ public final class HiveMindCommand {
             .requires(HiveMindCommand::canEditSettings)
             .executes(context -> executeSettingsStatus(context, null))
             .then(boolSetting(HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS, false))
+            .then(boolSetting(HiveMindConfig.KEY_SHOW_KOFI_BUTTON, false))
             .then(allowNoHiveSetting())
             .then(defaultHiveNameSetting())
             .then(defaultHiveJoinModeSetting())
@@ -305,7 +309,7 @@ public final class HiveMindCommand {
         }
         MinecraftServer server = context.getSource().getServer();
         HiveSettings settings = HiveMindManager.getEffectiveSettingsForHive(server, targetHiveId);
-        String hiveLabel = HiveManagementService.displayName(targetHiveId);
+        String hiveLabel = HiveManagementService.displayName(targetHiveId, HiveMindData.get(server), server);
         String maskText = HiveSettings.formatSlotMask(settings.syncedInventorySlotsMask());
         int count = settings.syncedInventorySlotCount();
         context.getSource().sendSuccess(
@@ -337,7 +341,7 @@ public final class HiveMindCommand {
         }
         MinecraftServer server = context.getSource().getServer();
         HiveSettings settings = HiveMindManager.getEffectiveSettingsForHive(server, targetHiveId);
-        String displayName = HiveManagementService.displayName(targetHiveId);
+        String displayName = HiveManagementService.displayName(targetHiveId, HiveMindData.get(server), server);
         HiveMindNetworking.sendOpenSlotGrid(
             player,
             new HiveMindOpenSlotGridPayload(targetHiveId, displayName, settings)
@@ -465,7 +469,8 @@ public final class HiveMindCommand {
     ) {
         Component message;
         if (perHiveId != null) {
-            String hiveLabel = HiveManagementService.displayName(perHiveId);
+            MinecraftServer server = context.getSource().getServer();
+            String hiveLabel = HiveManagementService.displayName(perHiveId, HiveMindData.get(server), server);
             message = percent
                 ? HiveMindLang.translatable("hivemind.command.hive_setting_updated.percent", hiveLabel, key, valueComponent)
                 : HiveMindLang.translatable("hivemind.command.hive_setting_updated", hiveLabel, key, valueComponent);
@@ -741,13 +746,12 @@ public final class HiveMindCommand {
         return Commands.literal(HiveMindConfig.KEY_DEFAULT_HIVE_NAME)
             .executes(context -> executeSettingQuery(context, false))
             .then(
-                Commands.argument("name", StringArgumentType.greedyString())
+                Commands.literal("clear")
                     .executes(context -> {
-                        String rawName = StringArgumentType.getString(context, "name");
                         MinecraftServer server = context.getSource().getServer();
                         ServerPlayer initiator = commandInitiator(context);
                         boolean persisted = HiveMindConfig.applyWorldHiveConfig(
-                            rawName,
+                            "",
                             HiveMindConfig.getDefaultHiveJoinMode(),
                             HiveMindConfig.getDefaultHiveMembers(),
                             HiveMindConfig.isAllowNoHive()
@@ -760,7 +764,43 @@ public final class HiveMindCommand {
                             context,
                             null,
                             HiveMindConfig.KEY_DEFAULT_HIVE_NAME,
-                            Component.literal(HiveMindConfig.getDefaultHiveName()),
+                            Component.literal(HiveMindConfig.resolveDefaultHiveBaseName(server)),
+                            false
+                        );
+                        return 1;
+                    })
+            )
+            .then(
+                Commands.argument("name", StringArgumentType.greedyString())
+                    .executes(context -> {
+                        String rawName = StringArgumentType.getString(context, "name");
+                        MinecraftServer server = context.getSource().getServer();
+                        String cleanName = HiveMindConfig.sanitizeDefaultHiveName(rawName);
+                        if (!HiveMindManager.isDefaultHiveNameAvailable(server, cleanName)) {
+                            context.getSource().sendFailure(
+                                HiveMindLang.localizeForSource(
+                                    HiveMindLang.translatable("hivemind.gui.error.name_taken", cleanName),
+                                    context.getSource()
+                                )
+                            );
+                            return 0;
+                        }
+                        ServerPlayer initiator = commandInitiator(context);
+                        boolean persisted = HiveMindConfig.applyWorldHiveConfig(
+                            cleanName,
+                            HiveMindConfig.getDefaultHiveJoinMode(),
+                            HiveMindConfig.getDefaultHiveMembers(),
+                            HiveMindConfig.isAllowNoHive()
+                        );
+                        HiveMindManager.onConfigChanged(server, initiator);
+                        if (!persisted) {
+                            return reportSaveFailure(context);
+                        }
+                        sendSettingUpdated(
+                            context,
+                            null,
+                            HiveMindConfig.KEY_DEFAULT_HIVE_NAME,
+                            Component.literal(HiveMindConfig.resolveDefaultHiveBaseName(server)),
                             false
                         );
                         return 1;
@@ -904,6 +944,7 @@ public final class HiveMindCommand {
     }
 
     private static MutableComponent formatSettingsSummary(
+        @Nullable MinecraftServer server,
         HiveSettings settings,
         boolean includeVisitorToasts,
         boolean visitorTutorialToastsEnabled
@@ -934,12 +975,13 @@ public final class HiveMindCommand {
             summary.append(" | ")
                 .append(HiveMindLang.translatable("hivemind.settings.default_hive_name"))
                 .append(": ")
-                .append(HiveMindConfig.getDefaultHiveName());
+                .append(HiveMindConfig.resolveDefaultHiveBaseName(server));
             summary.append(" | ")
                 .append(HiveMindLang.translatable("hivemind.settings.default_hive_join_mode"))
                 .append(": ")
                 .append(HiveMindLang.translatable(HiveMindConfig.getDefaultHiveJoinMode().translationKey()));
             appendSettingStatus(summary, "hivemind.settings.allow_no_hive", HiveMindConfig.isAllowNoHive());
+            appendSettingStatus(summary, "hivemind.settings.show_kofi_button", HiveMindConfig.isShowKofiButtonEnabled());
         }
         summary.append(" | ")
             .append(HiveMindLang.translatable("hivemind.settings.invite_permission"))
@@ -1005,8 +1047,10 @@ public final class HiveMindCommand {
     }
 
     private static int executeSettingsStatus(CommandContext<CommandSourceStack> context, @Nullable String rawHiveId) {
+        MinecraftServer server = context.getSource().getServer();
         if (rawHiveId == null) {
             Component summary = formatSettingsSummary(
+                server,
                 HiveMindConfig.toHiveSettings(),
                 true,
                 HiveMindConfig.isVisitorTutorialToastsEnabled()
@@ -1020,7 +1064,6 @@ public final class HiveMindCommand {
             );
             return 1;
         }
-        MinecraftServer server = context.getSource().getServer();
         String targetHiveId = HiveMindManager.resolveCommandTargetHiveId(server, rawHiveId);
         if (targetHiveId == null) {
             return reportHiveNotFound(context);
@@ -1029,6 +1072,7 @@ public final class HiveMindCommand {
         boolean isWorld = HiveMindData.DEFAULT_HIVE_ID.equals(targetHiveId);
         boolean isCustom = HiveMindManager.isHiveCustomSettings(server, targetHiveId);
         Component summary = formatSettingsSummary(
+            server,
             settings,
             isWorld,
             HiveMindConfig.isVisitorTutorialToastsEnabled()
@@ -1042,7 +1086,7 @@ public final class HiveMindCommand {
             () -> HiveMindLang.localizeForSource(
                 HiveMindLang.translatable(
                     "hivemind.command.hive_settings_status",
-                    HiveManagementService.displayName(targetHiveId),
+                    HiveManagementService.displayName(targetHiveId, HiveMindData.get(server), server),
                     sourceLabel,
                     summary
                 ),
@@ -1067,8 +1111,9 @@ public final class HiveMindCommand {
             );
             return 0;
         }
+        MinecraftServer server = context.getSource().getServer();
         if (!HiveMindManager.clearHiveCustomSettingsFromCommand(
-            context.getSource().getServer(),
+            server,
             commandInitiator(context),
             targetHiveId
         )) {
@@ -1078,7 +1123,7 @@ public final class HiveMindCommand {
             () -> HiveMindLang.localizeForSource(
                 HiveMindLang.translatable(
                     "hivemind.command.hive_settings_inherited",
-                    HiveManagementService.displayName(targetHiveId)
+                    HiveManagementService.displayName(targetHiveId, HiveMindData.get(server), server)
                 ),
                 context.getSource()
             ),
@@ -1200,6 +1245,7 @@ public final class HiveMindCommand {
         ServerPlayer initiator = commandInitiator(context);
         HiveMindConfig.ReloadResult result = HiveMindManager.reloadConfig(server, initiator);
         Component summary = formatSettingsSummary(
+            server,
             HiveMindConfig.toHiveSettings(),
             true,
             HiveMindConfig.isVisitorTutorialToastsEnabled()
@@ -1256,6 +1302,33 @@ public final class HiveMindCommand {
             )
         );
         return 0;
+    }
+
+    public static int executeHelp(CommandContext<CommandSourceStack> context) {
+        String[] keys = {
+            "hivemind.command.help.title",
+            "hivemind.command.help.status",
+            "hivemind.command.help.list",
+            "hivemind.command.help.settings",
+            "hivemind.command.help.hive_settings",
+            "hivemind.command.help.slots",
+            "hivemind.command.help.reload",
+            "hivemind.command.help.cleanup"
+        };
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            MutableComponent line = HiveMindLang.translatable(key);
+            if (i == 0) {
+                line.withStyle(net.minecraft.ChatFormatting.GOLD);
+            } else {
+                line.withStyle(net.minecraft.ChatFormatting.GRAY);
+            }
+            context.getSource().sendSuccess(
+                () -> HiveMindLang.localizeForSource(line, context.getSource()),
+                false
+            );
+        }
+        return 1;
     }
 
     private static int executeStatus(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -1348,6 +1421,18 @@ public final class HiveMindCommand {
         int inactiveRetentionDays
     ) {
         MinecraftServer server = context.getSource().getServer();
+        if (!dryRun) {
+            HiveWorldBackupService.BackupResult backup = HiveWorldBackupService.backupBeforeCleanup(server);
+            if (!backup.success()) {
+                String reason = backup.errorMessage() != null ? backup.errorMessage() : "unknown I/O error";
+                context.getSource().sendFailure(Component.literal("Hive Mind cleanup aborted: world backup failed (" + reason + ")"));
+                return 0;
+            }
+            context.getSource().sendSuccess(
+                () -> Component.literal("Hive Mind world backup created: " + backup.path()),
+                false
+            );
+        }
         HiveCleanupService.CleanupReport report = dryRun
             ? HiveMindManager.inspectCleanup(server, orphanRetentionDays, inactiveRetentionDays)
             : HiveMindManager.executeCleanup(server, orphanRetentionDays, inactiveRetentionDays);

@@ -34,6 +34,7 @@ public final class HiveMindConfigStore {
         DefaultHiveJoinMode defaultHiveJoinMode,
         String defaultHiveMembers,
         boolean allowNoHive,
+        boolean showKofiButton,
         boolean invalidAffinityResetPending
     ) {
         static final State DEFAULTS = from(
@@ -42,7 +43,8 @@ public final class HiveMindConfigStore {
             HiveMindConfig.DEFAULT_WORLD_HIVE_NAME,
             DefaultHiveJoinMode.EVERYONE,
             "",
-            false,
+            true,
+            true,
             false
         );
 
@@ -53,6 +55,7 @@ public final class HiveMindConfigStore {
             DefaultHiveJoinMode defaultHiveJoinMode,
             String defaultHiveMembers,
             boolean allowNoHive,
+            boolean showKofiButton,
             boolean invalidAffinityResetPending
         ) {
             HiveSettings clean = settings != null ? settings.sanitized() : HiveSettings.defaults();
@@ -64,6 +67,7 @@ public final class HiveMindConfigStore {
                 defaultHiveJoinMode != null ? defaultHiveJoinMode : DefaultHiveJoinMode.EVERYONE,
                 HiveMindConfig.sanitizeDefaultHiveMembers(defaultHiveMembers),
                 allowNoHive,
+                showKofiButton,
                 invalidAffinityResetPending
             );
         }
@@ -76,6 +80,7 @@ public final class HiveMindConfigStore {
                 this.defaultHiveJoinMode,
                 this.defaultHiveMembers,
                 this.allowNoHive,
+                this.showKofiButton,
                 this.invalidAffinityResetPending
             );
         }
@@ -84,6 +89,7 @@ public final class HiveMindConfigStore {
     private final Supplier<Path> pathSupplier;
     private volatile State state = State.DEFAULTS;
     private volatile boolean loadedOnce = false;
+    private volatile boolean humorousDeathMessages = false;
     private volatile @Nullable String lastSaveErrorMessage = null;
 
     public HiveMindConfigStore(Path configPath) {
@@ -134,6 +140,14 @@ public final class HiveMindConfigStore {
         return this.state.allowNoHive();
     }
 
+    public boolean isShowKofiButtonEnabled() {
+        return this.state.showKofiButton();
+    }
+
+    public boolean areHumorousDeathMessagesEnabled() {
+        return this.humorousDeathMessages;
+    }
+
     public boolean isPlayerInDefaultHiveRoster(java.util.UUID playerUuid, @Nullable String playerName) {
         String raw = this.state.defaultHiveMembers();
         if (raw == null || raw.isBlank()) {
@@ -178,6 +192,7 @@ public final class HiveMindConfigStore {
                 beforeApply.accept(defaults.slotSyncState());
             }
             this.state = defaults;
+            this.humorousDeathMessages = false;
             this.loadedOnce = true;
             if (!saveToPath(path)) {
                 return new ReloadResult(ReloadStatus.FAILED_APPLIED_NOT_PERSISTED, this.lastSaveErrorMessage);
@@ -186,18 +201,32 @@ public final class HiveMindConfigStore {
         }
 
         HiveMindConfigStorage.ParsedConfig parsed;
+        boolean loadedFromBackup = false;
+        @Nullable String recoveryWarning = null;
         try {
             Properties props = HiveMindConfigStorage.loadProperties(path);
             parsed = HiveMindConfigStorage.parse(props);
         } catch (IOException | IllegalArgumentException e) {
             if (!isReload && !this.loadedOnce) {
-                this.state = State.DEFAULTS;
-                this.loadedOnce = true;
-                HiveMindMod.LOGGER.warn("Failed to load config at {}; using defaults", path, e);
-                return new ReloadResult(ReloadStatus.FAILED_USING_DEFAULTS, e.getMessage());
+                Path backupPath = HiveMindConfigStorage.getBackupPath(path);
+                try {
+                    parsed = HiveMindConfigStorage.parse(HiveMindConfigStorage.loadProperties(backupPath));
+                    loadedFromBackup = true;
+                    HiveMindConfigStorage.SaveResult restored = HiveMindConfigStorage.restoreBackup(path);
+                    recoveryWarning = restored.success() ? null : restored.errorMessage();
+                    HiveMindMod.LOGGER.warn("Failed to load config at {}; recovered from {}", path, backupPath, e);
+                } catch (IOException | IllegalArgumentException backupFailure) {
+                    backupFailure.addSuppressed(e);
+                    this.state = State.DEFAULTS;
+                    this.humorousDeathMessages = false;
+                    this.loadedOnce = true;
+                    HiveMindMod.LOGGER.warn("Failed to load config or backup at {}; using defaults", path, backupFailure);
+                    return new ReloadResult(ReloadStatus.FAILED_USING_DEFAULTS, backupFailure.getMessage());
+                }
+            } else {
+                HiveMindMod.LOGGER.warn("Failed to reload config at {}; keeping active in-memory settings", path, e);
+                return new ReloadResult(ReloadStatus.FAILED_KEPT_PREVIOUS, e.getMessage());
             }
-            HiveMindMod.LOGGER.warn("Failed to reload config at {}; keeping active in-memory settings", path, e);
-            return new ReloadResult(ReloadStatus.FAILED_KEPT_PREVIOUS, e.getMessage());
         }
 
         State nextState = State.from(
@@ -207,26 +236,30 @@ public final class HiveMindConfigStore {
             parsed.defaultHiveJoinMode(),
             parsed.defaultHiveMembers(),
             parsed.allowNoHive(),
+            parsed.showKofiButton(),
             parsed.invalidAffinityResetPending()
         );
         if (beforeApply != null) {
             beforeApply.accept(nextState.slotSyncState());
         }
         this.state = nextState;
+        this.humorousDeathMessages = parsed.humorousDeathMessages();
         this.loadedOnce = true;
         if (parsed.resaveNeeded() && !saveToPath(path)) {
             return new ReloadResult(ReloadStatus.FAILED_APPLIED_NOT_PERSISTED, this.lastSaveErrorMessage);
         }
-        return new ReloadResult(ReloadStatus.LOADED, null);
+        return new ReloadResult(loadedFromBackup ? ReloadStatus.LOADED_FROM_BACKUP : ReloadStatus.LOADED, recoveryWarning);
     }
 
     public synchronized boolean resetToDefaults() {
         this.state = State.DEFAULTS;
+        this.humorousDeathMessages = false;
         return save();
     }
 
     public synchronized void resetLoadedStateForTests() {
         this.state = State.DEFAULTS;
+        this.humorousDeathMessages = false;
         this.loadedOnce = false;
         this.lastSaveErrorMessage = null;
     }
@@ -243,6 +276,7 @@ public final class HiveMindConfigStore {
             current.defaultHiveJoinMode(),
             current.defaultHiveMembers(),
             current.allowNoHive(),
+            current.showKofiButton(),
             false
         );
         return true;
@@ -260,7 +294,9 @@ public final class HiveMindConfigStore {
             current.defaultHiveName(),
             current.defaultHiveJoinMode(),
             current.defaultHiveMembers(),
-            current.allowNoHive()
+            current.allowNoHive(),
+            current.showKofiButton(),
+            this.humorousDeathMessages
         );
         HiveMindConfigStorage.SaveResult result = HiveMindConfigStorage.saveProperties(path, props);
         this.lastSaveErrorMessage = result.errorMessage();
@@ -279,6 +315,7 @@ public final class HiveMindConfigStore {
             current.defaultHiveJoinMode(),
             current.defaultHiveMembers(),
             current.allowNoHive(),
+            current.showKofiButton(),
             current.invalidAffinityResetPending()
         );
         return save();
@@ -297,6 +334,7 @@ public final class HiveMindConfigStore {
             current.defaultHiveJoinMode(),
             current.defaultHiveMembers(),
             current.allowNoHive(),
+            current.showKofiButton(),
             current.invalidAffinityResetPending()
         );
         return save();
@@ -315,6 +353,7 @@ public final class HiveMindConfigStore {
             clean,
             current.defaultHiveMembers(),
             current.allowNoHive(),
+            current.showKofiButton(),
             current.invalidAffinityResetPending()
         );
         return save();
@@ -333,6 +372,7 @@ public final class HiveMindConfigStore {
             current.defaultHiveJoinMode(),
             clean,
             current.allowNoHive(),
+            current.showKofiButton(),
             current.invalidAffinityResetPending()
         );
         return save();
@@ -350,6 +390,25 @@ public final class HiveMindConfigStore {
             current.defaultHiveJoinMode(),
             current.defaultHiveMembers(),
             enabled,
+            current.showKofiButton(),
+            current.invalidAffinityResetPending()
+        );
+        return save();
+    }
+
+    public synchronized boolean setShowKofiButton(boolean enabled) {
+        State current = this.state;
+        if (current.showKofiButton() == enabled && Files.exists(getConfigPath())) {
+            return true;
+        }
+        this.state = State.from(
+            current.settings(),
+            current.visitorTutorialToasts(),
+            current.defaultHiveName(),
+            current.defaultHiveJoinMode(),
+            current.defaultHiveMembers(),
+            current.allowNoHive(),
+            enabled,
             current.invalidAffinityResetPending()
         );
         return save();
@@ -360,7 +419,8 @@ public final class HiveMindConfigStore {
         String defaultHiveName,
         DefaultHiveJoinMode defaultHiveJoinMode,
         String defaultHiveMembers,
-        boolean allowNoHive
+        boolean allowNoHive,
+        boolean showKofiButton
     ) {
         State current = this.state;
         this.state = State.from(
@@ -370,6 +430,7 @@ public final class HiveMindConfigStore {
             defaultHiveJoinMode,
             defaultHiveMembers,
             allowNoHive,
+            showKofiButton,
             current.invalidAffinityResetPending()
         );
         return save();
@@ -400,6 +461,12 @@ public final class HiveMindConfigStore {
                 beforeCommit.accept(this.state.slotSyncState());
             }
             return setAllowNoHive(enabled);
+        }
+        if (HiveMindConfig.KEY_SHOW_KOFI_BUTTON.equals(key)) {
+            if (beforeCommit != null) {
+                beforeCommit.accept(this.state.slotSyncState());
+            }
+            return setShowKofiButton(enabled);
         }
         HiveSettings currentSettings = this.state.settings();
         HiveSettings nextSettings = currentSettings.withBooleanSetting(key, enabled);
@@ -498,7 +565,8 @@ public final class HiveMindConfigStore {
                  HiveMindConfig.KEY_SYNC_OFF_HAND,
                  HiveMindConfig.KEY_SHARED_STORAGE,
                  HiveMindConfig.KEY_VISITOR_TUTORIAL_TOASTS,
-                 HiveMindConfig.KEY_ALLOW_NO_HIVE -> true;
+                 HiveMindConfig.KEY_ALLOW_NO_HIVE,
+                 HiveMindConfig.KEY_SHOW_KOFI_BUTTON -> true;
             default -> false;
         };
     }

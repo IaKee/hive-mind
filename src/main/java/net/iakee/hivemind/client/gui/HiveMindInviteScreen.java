@@ -41,10 +41,12 @@ public final class HiveMindInviteScreen extends HiveMindScreenBase {
     @Override
     protected void init() {
         super.init();
+        configurePanel(360, 260, 12, 8);
         int innerWidth = this.panelWidth - 16;
         int x = this.panelLeft + 8;
+        int searchY = headerBottom() + 4;
 
-        this.searchBox = new EditBox(this.font, x, this.panelTop + 36, innerWidth, 18, Component.translatable("hivemind.gui.invite.search_hint"));
+        this.searchBox = new EditBox(this.font, x, searchY, innerWidth, CONTROL_HEIGHT, Component.translatable("hivemind.gui.invite.search_hint"));
         this.searchBox.setHint(Component.translatable("hivemind.gui.invite.search_hint"));
         this.searchBox.setValue(this.searchQuery);
         this.searchBox.setResponder(query -> {
@@ -53,16 +55,17 @@ public final class HiveMindInviteScreen extends HiveMindScreenBase {
         });
         this.addRenderableWidget(this.searchBox);
 
-        int listTop = this.panelTop + 60;
-        int listHeight = Math.max(60, this.panelHeight - 60 - 34);
-        this.listWidget = new PlayerList(this.minecraft, innerWidth, listHeight, listTop, 28);
+        int footerY = footerTop(CONTROL_HEIGHT);
+        int listTop = searchY + CONTROL_HEIGHT + CONTROL_GAP;
+        int listHeight = Math.max(TWO_LINE_CARD_ROW_HEIGHT, footerY - CONTROL_GAP - listTop);
+        this.listWidget = new PlayerList(this.minecraft, innerWidth, listHeight, listTop, TWO_LINE_CARD_ROW_HEIGHT);
         this.listWidget.setX(x);
         populatePlayers();
         this.addRenderableWidget(this.listWidget);
 
         this.addRenderableWidget(
             Button.builder(CommonComponents.GUI_BACK, btn -> this.onClose())
-                .bounds(x, this.panelTop + this.panelHeight - 26, innerWidth, 20)
+                .bounds(x, footerY, innerWidth, CONTROL_HEIGHT)
                 .build()
         );
     }
@@ -136,15 +139,19 @@ public final class HiveMindInviteScreen extends HiveMindScreenBase {
             int x = this.getContentX();
             int y = this.getContentY();
             int w = this.getContentWidth();
-            int h = this.getContentHeight();
+            int h = this.getContentHeight() - CARD_ROW_GAP;
+            int textWidth = Math.max(20, w - 72);
 
             drawBox(g, x, y, w, h, hovered ? COLOR_ROW_HOVER : COLOR_ROW_BG, COLOR_ROW_BORDER);
-            g.text(HiveMindInviteScreen.this.font, this.player.name(), x + 6, y + 4, COLOR_TEXT_PRIMARY);
+            g.text(HiveMindInviteScreen.this.font, fitText(this.player.name(), textWidth), x + 6, y + 5, COLOR_TEXT_PRIMARY);
             g.text(
                 HiveMindInviteScreen.this.font,
-                Component.translatable("hivemind.gui.invite.player_hive", this.player.currentHiveDisplayName()),
+                fitText(
+                    Component.translatable("hivemind.gui.invite.player_hive", this.player.currentHiveDisplayName()).getString(),
+                    textWidth
+                ),
                 x + 6,
-                y + 15,
+                y + 17,
                 COLOR_TEXT_MUTED
             );
 

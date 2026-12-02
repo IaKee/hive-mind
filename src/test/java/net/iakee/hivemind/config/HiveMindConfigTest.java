@@ -46,6 +46,7 @@ class HiveMindConfigTest {
         assertFalse(HiveMindConfig.isMainHandSynced());
         assertFalse(HiveMindConfig.isSyncOffHandEnabled());
         assertFalse(HiveMindConfig.isSharedStorageEnabled());
+        assertFalse(HiveMindConfig.areHumorousDeathMessagesEnabled());
     }
 
     @Test
@@ -208,6 +209,23 @@ class HiveMindConfigTest {
     }
 
     @Test
+    void initialCorruptConfigRecoversAndRestoresLastKnownGoodBackup() throws IOException {
+        Path configPath = this.tempDir.resolve("recover.properties");
+        Path backupPath = HiveMindConfig.getBackupPath(configPath);
+        Files.writeString(configPath, "syncHotbar=not-a-boolean\n", StandardCharsets.UTF_8);
+        Files.writeString(backupPath, "affinity=42\nhumorousDeathMessages=true\n", StandardCharsets.UTF_8);
+
+        HiveMindConfig.ReloadResult result = HiveMindConfig.loadFromPath(configPath, false, null);
+
+        assertEquals(HiveMindConfig.ReloadStatus.LOADED_FROM_BACKUP, result.status());
+        assertTrue(result.isSuccess());
+        assertEquals(42, HiveMindConfig.getAffinityPercent());
+        assertTrue(HiveMindConfig.areHumorousDeathMessagesEnabled());
+        assertTrue(Files.readString(configPath, StandardCharsets.UTF_8).contains("affinity=42"));
+        assertTrue(Files.readString(backupPath, StandardCharsets.UTF_8).contains("affinity=42"));
+    }
+
+    @Test
     void isolatedStoresDoNotShareMutableStateAndReuseImmutableSnapshots() {
         HiveMindConfigStore storeA = new HiveMindConfigStore(this.tempDir.resolve("store-a.properties"));
         HiveMindConfigStore storeB = new HiveMindConfigStore(this.tempDir.resolve("store-b.properties"));
@@ -242,10 +260,11 @@ class HiveMindConfigTest {
         HiveMindConfigStore writer = new HiveMindConfigStore(configPath);
         assertEquals(HiveMindConfig.DEFAULT_WORLD_HIVE_NAME, writer.getDefaultHiveName());
         assertEquals(DefaultHiveJoinMode.EVERYONE, writer.getDefaultHiveJoinMode());
-        assertFalse(writer.isAllowNoHiveEnabled());
-        assertEquals(HiveInvitePermission.ANY_MEMBER, writer.toHiveSettings().invitePermission());
+        assertTrue(writer.isAllowNoHiveEnabled());
+        assertTrue(writer.isShowKofiButtonEnabled());
+        assertEquals(HiveInvitePermission.LEADER_ONLY, writer.toHiveSettings().invitePermission());
 
-        assertTrue(writer.applyWorldHiveConfig(false, "Lobby", DefaultHiveJoinMode.SELECTED, "Alice, Bob", true));
+        assertTrue(writer.applyWorldHiveConfig(false, "Lobby", DefaultHiveJoinMode.SELECTED, "Alice, Bob", false, false));
         assertTrue(writer.setInvitePermission(HiveInvitePermission.LEADER_ONLY));
 
         HiveMindConfigStore reader = new HiveMindConfigStore(configPath);
@@ -254,10 +273,25 @@ class HiveMindConfigTest {
         assertEquals("Lobby", reader.getDefaultHiveName());
         assertEquals(DefaultHiveJoinMode.SELECTED, reader.getDefaultHiveJoinMode());
         assertEquals("Alice, Bob", reader.getDefaultHiveMembers());
-        assertTrue(reader.isAllowNoHiveEnabled());
+        assertFalse(reader.isAllowNoHiveEnabled());
+        assertFalse(reader.isShowKofiButtonEnabled());
         assertEquals(HiveInvitePermission.LEADER_ONLY, reader.toHiveSettings().invitePermission());
         assertTrue(reader.isPlayerInDefaultHiveRoster(java.util.UUID.randomUUID(), "alice"));
         assertFalse(reader.isPlayerInDefaultHiveRoster(java.util.UUID.randomUUID(), "Charlie"));
+    }
+
+    @Test
+    void humorousDeathMessagesAreFileOnlyOffByDefaultAndPersisted() throws IOException {
+        Path configPath = this.tempDir.resolve("death-messages.properties");
+        Files.writeString(configPath, "humorousDeathMessages=true\n", StandardCharsets.UTF_8);
+
+        HiveMindConfig.ReloadResult loaded = HiveMindConfig.loadFromPath(configPath, false, null);
+        assertEquals(HiveMindConfig.ReloadStatus.LOADED, loaded.status());
+        assertTrue(HiveMindConfig.areHumorousDeathMessagesEnabled());
+
+        assertTrue(HiveMindConfig.saveToPath(configPath));
+        String saved = Files.readString(configPath, StandardCharsets.ISO_8859_1);
+        assertTrue(saved.contains("humorousDeathMessages=true"));
     }
 
     @org.junit.jupiter.api.Test

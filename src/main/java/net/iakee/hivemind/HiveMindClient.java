@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.iakee.hivemind.client.ClientBondState;
@@ -13,7 +14,6 @@ import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientHudFeedState;
 import net.iakee.hivemind.client.ClientOnboardingToastController;
 import net.iakee.hivemind.client.ClientSharedStorageState;
-import net.iakee.hivemind.client.DevUiHotReload;
 import net.iakee.hivemind.client.HiveMindHudOverlay;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.iakee.hivemind.network.HiveMindAirFeedPayload;
@@ -21,6 +21,7 @@ import net.iakee.hivemind.network.HiveMindBondSyncPayload;
 import net.iakee.hivemind.network.HiveMindDamageFeedPayload;
 import net.iakee.hivemind.network.HiveMindFoodFeedPayload;
 import net.iakee.hivemind.network.HiveMindGroundSleepPayload;
+import net.iakee.hivemind.network.HiveMindHandshakePayload;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
 import net.iakee.hivemind.network.HiveMindOpenSlotGridPayload;
 import net.iakee.hivemind.network.HiveMindSharedStoragePayload;
@@ -29,17 +30,19 @@ import net.iakee.hivemind.network.HiveMindTranslucencySyncPayload;
 import net.iakee.hivemind.network.HiveMindUnderwaterSyncPayload;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 public class HiveMindClient implements ClientModInitializer {
     private static final KeyMapping.Category HIVEMIND_CATEGORY =
         KeyMapping.Category.register(Identifier.fromNamespaceAndPath(HiveMindMod.MOD_ID, "category"));
 
     private static KeyMapping manageHivesKey;
+    private static @Nullable HiveMindHandshakePayload handshakeResponseOverrideForTests = null;
 
     @Override
     public void onInitializeClient() {
         HiveMindManager.setClientReplicatedEffectFactorSupplier(ClientBondState::getEffectiveEffectsFactor);
-        DevUiHotReload.initialize();
+        registerHandshakeReceiver();
 
         manageHivesKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
             "key.hivemind.manage_hives",
@@ -102,7 +105,6 @@ public class HiveMindClient implements ClientModInitializer {
         );
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            DevUiHotReload.tick(client);
             ClientOnboardingToastController.tick(client);
             if (client.player != null && manageHivesKey != null) {
                 while (manageHivesKey.consumeClick()) {
@@ -122,5 +124,25 @@ public class HiveMindClient implements ClientModInitializer {
             ClientOnboardingToastController.reset();
             ClientSharedStorageState.reset();
         });
+    }
+
+    public static void registerHandshakeReceiver() {
+        ClientConfigurationNetworking.registerGlobalReceiver(
+            HiveMindHandshakePayload.TYPE,
+            (payload, context) -> {
+                HiveMindHandshakePayload override = handshakeResponseOverrideForTests;
+                HiveMindHandshakePayload response = override != null
+                    ? override
+                    : new HiveMindHandshakePayload(
+                        HiveMindHandshakePayload.PROTOCOL_VERSION,
+                        HiveMindHandshakePayload.currentModVersion()
+                    );
+                context.responseSender().sendPacket(response);
+            }
+        );
+    }
+
+    public static void setHandshakeResponseOverrideForTests(@Nullable HiveMindHandshakePayload override) {
+        handshakeResponseOverrideForTests = override;
     }
 }

@@ -4,7 +4,6 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
-import net.iakee.hivemind.client.DevUiHotReload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -18,6 +17,12 @@ import org.jspecify.annotations.Nullable;
  */
 @Environment(EnvType.CLIENT)
 public abstract class HiveMindScreenBase extends Screen {
+    protected static final int PANEL_INSET = 8;
+    protected static final int CONTROL_HEIGHT = 20;
+    protected static final int CONTROL_GAP = 6;
+    protected static final int TWO_LINE_CARD_ROW_HEIGHT = 36;
+    protected static final int SINGLE_LINE_CARD_ROW_HEIGHT = 30;
+    protected static final int CARD_ROW_GAP = 3;
     protected static final int COLOR_PANEL_BG = 0xD8141820;
     protected static final int COLOR_PANEL_BORDER = 0xFF3E4656;
     protected static final int COLOR_ROW_BG = 0xCC1E2430;
@@ -53,11 +58,21 @@ public abstract class HiveMindScreenBase extends Screen {
 
     @Override
     protected void init() {
-        this.panelWidth = Math.min(340, Math.max(260, this.width - 24));
-        this.panelHeight = Math.min(280, Math.max(200, this.height - 24));
+        configurePanel(340, 240, 12, 8);
+        ClientHiveState.setChangeListener(this::handleStateSyncUpdate);
+    }
+
+    /**
+     * Fits a panel inside the current GUI-scaled viewport. Minecraft can expose a GUI height of
+     * only 180 px at the largest supported scale, so a hard minimum would push controls off-screen.
+     */
+    protected final void configurePanel(int preferredWidth, int preferredHeight, int horizontalMargin, int verticalMargin) {
+        int availableWidth = Math.max(1, this.width - horizontalMargin * 2);
+        int availableHeight = Math.max(1, this.height - verticalMargin * 2);
+        this.panelWidth = Math.min(preferredWidth, availableWidth);
+        this.panelHeight = Math.min(preferredHeight, availableHeight);
         this.panelLeft = (this.width - this.panelWidth) / 2;
         this.panelTop = (this.height - this.panelHeight) / 2;
-        ClientHiveState.setChangeListener(this::handleStateSyncUpdate);
     }
 
     @Override
@@ -69,7 +84,7 @@ public abstract class HiveMindScreenBase extends Screen {
     protected void handleStateSyncUpdate() {
         if (this.minecraft != null) {
             this.minecraft.execute(() -> {
-                if (DevUiHotReload.isActiveScreen(this.minecraft, this)) {
+                if (this.minecraft.gui.screen() == this) {
                     if (ClientHiveState.isSynced()) {
                         boolean nowAdmin = ClientHiveState.isServerAdmin();
                         if (Boolean.FALSE.equals(this.knownAdminState) && nowAdmin) {
@@ -104,33 +119,34 @@ public abstract class HiveMindScreenBase extends Screen {
         return null;
     }
 
-    protected boolean renderPanelInBackground() {
-        return false;
+    protected final int headerBottom() {
+        return getHeaderBottom();
+    }
+
+    public final int getHeaderBottom() {
+        return this.panelTop + (getSubtitle() == null ? 27 : 36);
+    }
+
+    protected final int footerTop(int footerHeight) {
+        return this.panelTop + this.panelHeight - PANEL_INSET - footerHeight;
     }
 
     protected void drawPanelFrame(GuiGraphicsExtractor guiGraphics) {
         drawBox(guiGraphics, this.panelLeft, this.panelTop, this.panelWidth, this.panelHeight, COLOR_PANEL_BG, COLOR_PANEL_BORDER);
-        guiGraphics.centeredText(this.font, this.title, this.panelLeft + this.panelWidth / 2, this.panelTop + 10, COLOR_TEXT_PRIMARY);
+        drawCenteredFittedText(guiGraphics, this.title, this.panelTop + 8, this.panelWidth - 24, COLOR_TEXT_PRIMARY);
         Component subtitle = getSubtitle();
         if (subtitle != null) {
-            guiGraphics.centeredText(this.font, subtitle, this.panelLeft + this.panelWidth / 2, this.panelTop + 23, COLOR_TEXT_MUTED);
+            drawCenteredFittedText(guiGraphics, subtitle, this.panelTop + 20, this.panelWidth - 24, COLOR_TEXT_MUTED);
         }
+        int dividerY = headerBottom() - 1;
+        guiGraphics.fill(this.panelLeft + PANEL_INSET, dividerY, this.panelLeft + this.panelWidth - PANEL_INSET, dividerY + 1, 0x663E4656);
     }
 
     @Override
     public void extractBackground(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(guiGraphics, mouseX, mouseY, partialTick);
-        if (renderPanelInBackground()) {
-            drawPanelFrame(guiGraphics);
-        }
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(guiGraphics, mouseX, mouseY, partialTick);
-        if (!renderPanelInBackground()) {
-            drawPanelFrame(guiGraphics);
-        }
+        // Draw the panel frame behind renderables so widgets/buttons are never veiled by COLOR_PANEL_BG.
+        drawPanelFrame(guiGraphics);
     }
 
     protected Button createPasswordMaskToggleButton(PasswordEditBox passwordBox, int x, int y) {
@@ -157,12 +173,48 @@ public abstract class HiveMindScreenBase extends Screen {
         int maxWidth,
         int color
     ) {
+        return drawWrappedText(g, text, x, y, maxWidth, color, Integer.MAX_VALUE);
+    }
+
+    protected int drawWrappedText(
+        GuiGraphicsExtractor g,
+        Component text,
+        int x,
+        int y,
+        int maxWidth,
+        int color,
+        int maxLines
+    ) {
         int currentY = y;
+        int linesDrawn = 0;
         for (FormattedCharSequence line : this.font.split(text, maxWidth)) {
+            if (linesDrawn >= maxLines) {
+                break;
+            }
             g.text(this.font, line, x, currentY, color);
             currentY += this.font.lineHeight + 1;
+            linesDrawn++;
         }
         return currentY;
+    }
+
+    protected void drawCenteredFittedText(
+        GuiGraphicsExtractor g,
+        Component text,
+        int y,
+        int maxWidth,
+        int color
+    ) {
+        g.centeredText(this.font, fitText(text.getString(), maxWidth), this.panelLeft + this.panelWidth / 2, y, color);
+    }
+
+    protected String fitText(String text, int maxWidth) {
+        if (this.font.width(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "...";
+        int textWidth = Math.max(1, maxWidth - this.font.width(ellipsis));
+        return this.font.plainSubstrByWidth(text, textWidth) + ellipsis;
     }
 
     protected static void drawBox(

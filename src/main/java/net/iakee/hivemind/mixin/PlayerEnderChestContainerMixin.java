@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Shadow;
 
 @Mixin(PlayerEnderChestContainer.class)
 public class PlayerEnderChestContainerMixin implements HiveEnderChestAccess {
+    // The active block entity is private in vanilla; exposing it prevents shared access from leaving stale viewers.
     @Shadow
     private @Nullable EnderChestBlockEntity activeChest;
 

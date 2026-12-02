@@ -132,11 +132,6 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
     }
 
     @Override
-    protected boolean renderPanelInBackground() {
-        return true;
-    }
-
-    @Override
     protected Component getSubtitle() {
         int invCount = Long.bitCount(this.draftSlotSync.syncedInventorySlotsMask() & HiveMindConfig.ALL_INVENTORY_SLOTS_MASK);
         int equipCount = countSyncedEquipment(this.draftSlotSync);
@@ -165,13 +160,10 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
             this.initializedDraft = true;
         }
 
-        this.panelWidth = Math.min(416, Math.max(296, this.width - 16));
-        this.panelHeight = Math.min(268, Math.max(168, this.height - 12));
-        this.panelLeft = (this.width - this.panelWidth) / 2;
-        this.panelTop = (this.height - this.panelHeight) / 2;
+        configurePanel(416, 268, 8, 6);
 
         this.compact = this.panelHeight < 218 || this.panelWidth < 340;
-        this.slotSize = this.compact ? 15 : 18;
+        this.slotSize = this.compact ? 14 : 18;
         int slotGap = this.compact ? 1 : 2;
         this.step = this.slotSize + slotGap;
 
@@ -189,7 +181,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
         this.handsLeft = this.gridLeft + gridWidth + sideGap;
         int rowButtonsLeft = this.handsLeft + this.slotSize + (this.compact ? 4 : 6);
 
-        this.cardTop = this.panelTop + (this.compact ? 32 : 36);
+        this.cardTop = headerBottom() + 4;
         int rowGap = this.compact ? 4 : 6;
         this.mainGridTop = this.cardTop + (this.compact ? 12 : 16);
         this.hotbarTop = this.mainGridTop + 3 * this.step - slotGap + rowGap;
@@ -234,7 +226,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
             () -> this.draftSlotSync.isMainHandSynced(),
             next -> mutateDraft(s -> s.withSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, next))
         );
-        this.mainHandTile.active = editable && this.draftSlotSync.isAnyHotbarSlotSynced();
+        this.mainHandTile.active = editable && this.draftSlotSync.areAllHotbarSlotsSynced();
         this.addRenderableWidget(this.mainHandTile);
         this.slotTiles.add(this.mainHandTile);
 
@@ -293,8 +285,8 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
         this.addRenderableWidget(noneBtn);
 
         // 7. Footer: Save & Cancel
-        int footerY = this.panelTop + this.panelHeight - (this.compact ? 24 : 28);
-        int footerH = 20;
+        int footerH = CONTROL_HEIGHT;
+        int footerY = footerTop(footerH);
         int footerHalfW = (this.cardWidth - 8) / 2;
         this.saveButton = Button.builder(Component.translatable("hivemind.gui.save"), btn -> saveAndClose())
             .bounds(this.cardLeft, footerY, footerHalfW, footerH)
@@ -428,7 +420,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
     private void refreshDynamicWidgetStates() {
         boolean editable = canEditTarget();
         if (this.mainHandTile != null) {
-            this.mainHandTile.active = editable && this.draftSlotSync.isAnyHotbarSlotSynced();
+            this.mainHandTile.active = editable && this.draftSlotSync.areAllHotbarSlotsSynced();
         }
         if (this.saveButton != null) {
             this.saveButton.active = editable;
@@ -466,7 +458,11 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
         }
         if (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced()) {
             ClientHiveActions.sendSettingsUpdate(
-                HiveMindUpdateSettingsPayload.slotSyncDelta(this.resolvedHiveId, this.draftSlotSync)
+                HiveMindUpdateSettingsPayload.slotSyncDelta(
+                    this.resolvedHiveId,
+                    this.baselineSlotSync,
+                    this.draftSlotSync
+                )
             );
         } else if (!ClientHiveState.isMultiplayerSession(this.minecraft)) {
             if (!HiveMindConfig.setSlotSyncStateWithTransition(this.draftSlotSync, null)) {
@@ -538,15 +534,40 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
     @Override
     protected void onHiveStateUpdated() {
         resolveTargetContext();
+        if (ClientHiveState.isSynced() && this.resolvedHiveId.equals(ClientHiveState.getCurrentHiveId())) {
+            mergeLiveSlotBaseline(ClientHiveState.getCurrentHiveSettings().slotSyncState());
+        }
         if (!canEditTarget() && this.saveButton != null) {
             this.saveButton.active = false;
         }
         refreshDynamicWidgetStates();
     }
 
+    private void mergeLiveSlotBaseline(HiveMindConfig.SlotSyncState serverState) {
+        HiveMindConfig.SlotSyncState oldBaseline = this.baselineSlotSync;
+        HiveMindConfig.SlotSyncState localDraft = this.draftSlotSync;
+        long locallyChangedInventory = oldBaseline.syncedInventorySlotsMask() ^ localDraft.syncedInventorySlotsMask();
+        long mergedInventory = (serverState.syncedInventorySlotsMask() & ~locallyChangedInventory)
+            | (localDraft.syncedInventorySlotsMask() & locallyChangedInventory);
+        this.draftSlotSync = new HiveMindConfig.SlotSyncState(
+            mergedInventory,
+            mergeLiveBoolean(oldBaseline.syncMainHand(), localDraft.syncMainHand(), serverState.syncMainHand()),
+            mergeLiveBoolean(oldBaseline.syncOffHand(), localDraft.syncOffHand(), serverState.syncOffHand()),
+            mergeLiveBoolean(oldBaseline.syncHelmet(), localDraft.syncHelmet(), serverState.syncHelmet()),
+            mergeLiveBoolean(oldBaseline.syncChestplate(), localDraft.syncChestplate(), serverState.syncChestplate()),
+            mergeLiveBoolean(oldBaseline.syncLeggings(), localDraft.syncLeggings(), serverState.syncLeggings()),
+            mergeLiveBoolean(oldBaseline.syncBoots(), localDraft.syncBoots(), serverState.syncBoots())
+        );
+        this.baselineSlotSync = serverState;
+    }
+
+    private static boolean mergeLiveBoolean(boolean oldBaseline, boolean localDraft, boolean serverValue) {
+        return localDraft != oldBaseline ? localDraft : serverValue;
+    }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && canEditTarget()) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && canEditTarget()) {
             for (SlotTile tile : this.slotTiles) {
                 if (tile.active && tile.visible && tile.isMouseOver(event.x(), event.y())) {
                     boolean nextValue = !tile.isSynced();
@@ -563,7 +584,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (this.dragPainting && event.button() == 0 && canEditTarget()) {
+        if (this.dragPainting && event.button() == InputConstants.MOUSE_BUTTON_LEFT && canEditTarget()) {
             for (SlotTile tile : this.slotTiles) {
                 if (tile.active && tile.visible && tile.isMouseOver(event.x(), event.y())) {
                     if (tile.isSynced() != this.dragPaintValue) {
@@ -579,7 +600,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.dragPainting = false;
         }
         return super.mouseReleased(event);
@@ -596,9 +617,17 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
 
         // Section labels inside the card
         int labelY = this.cardTop + (this.compact ? 3 : 5);
-        g.text(this.font, Component.translatable("hivemind.slots.section.armor"), this.armorLeft - 2, labelY, COLOR_TEXT_MUTED);
-        g.text(this.font, Component.translatable("hivemind.slots.section.inventory"), this.gridLeft, labelY, COLOR_TEXT_MUTED);
-        g.text(this.font, Component.translatable("hivemind.slots.section.hands"), this.handsLeft - 2, labelY, COLOR_TEXT_MUTED);
+        if (!this.compact) {
+            Component armorLabel = Component.translatable("hivemind.slots.section.armor");
+            int armorLabelX = Math.max(this.cardLeft + 4, this.gridLeft - this.font.width(armorLabel) - 4);
+            g.text(this.font, armorLabel, armorLabelX, labelY, COLOR_TEXT_MUTED);
+            g.text(this.font, Component.translatable("hivemind.slots.section.inventory"), this.gridLeft + 2, labelY, COLOR_TEXT_MUTED);
+            g.text(this.font, Component.translatable("hivemind.slots.section.hands"), this.handsLeft - 2, labelY, COLOR_TEXT_MUTED);
+        } else {
+            int gridWidth = 9 * this.step - 1;
+            String label = fitText(Component.translatable("hivemind.slots.section.inventory").getString(), gridWidth);
+            g.text(this.font, label, this.gridLeft + (gridWidth - this.font.width(label)) / 2, labelY, COLOR_TEXT_MUTED);
+        }
 
         // Subtle separator line between Main Inventory (rows 1-3) and Hotbar (row 4)
         int dividerY = this.hotbarTop - (this.compact ? 2 : 3);
@@ -616,38 +645,42 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
             int totalLegendW = boxSz + 4 + this.font.width(sharedLbl)
                 + 12 + boxSz + 4 + this.font.width(personalLbl)
                 + 12 + this.font.width(dragLbl);
-            int lx = center - totalLegendW / 2;
+            if (totalLegendW <= this.cardWidth) {
+                int lx = center - totalLegendW / 2;
+                drawBox(g, lx, legendY, boxSz, boxSz, COLOR_SHARED_BG, COLOR_SHARED_BORDER);
+                lx += boxSz + 4;
+                g.text(this.font, sharedLbl, lx, legendY, COLOR_TEXT_ACCENT);
+                lx += this.font.width(sharedLbl) + 12;
 
-            drawBox(g, lx, legendY, boxSz, boxSz, COLOR_SHARED_BG, COLOR_SHARED_BORDER);
-            lx += boxSz + 4;
-            g.text(this.font, sharedLbl, lx, legendY, COLOR_TEXT_ACCENT);
-            lx += this.font.width(sharedLbl) + 12;
+                drawBox(g, lx, legendY, boxSz, boxSz, COLOR_PERSONAL_BG, COLOR_PERSONAL_BORDER);
+                lx += boxSz + 4;
+                g.text(this.font, personalLbl, lx, legendY, COLOR_TEXT_MUTED);
+                lx += this.font.width(personalLbl) + 12;
 
-            drawBox(g, lx, legendY, boxSz, boxSz, COLOR_PERSONAL_BG, COLOR_PERSONAL_BORDER);
-            lx += boxSz + 4;
-            g.text(this.font, personalLbl, lx, legendY, COLOR_TEXT_MUTED);
-            lx += this.font.width(personalLbl) + 12;
-
-            g.text(this.font, dragLbl, lx, legendY, 0xFF94A3B8);
+                g.text(this.font, dragLbl, lx, legendY, 0xFF94A3B8);
+            } else {
+                Component shortLegend = sharedLbl.copy().append(" / ").append(personalLbl);
+                drawCenteredFittedText(g, shortLegend, legendY, this.cardWidth, COLOR_TEXT_MUTED);
+            }
         }
 
         // Drop warning when turning off synced slots in-world
         if (ClientHiveState.isInWorld(this.minecraft) && hasUnsyncingTransition()) {
             int warnY = this.panelTop + this.panelHeight - (this.compact ? 35 : 41);
-            g.centeredText(
-                this.font,
+            drawCenteredFittedText(
+                g,
                 Component.translatable("hivemind.slots.drop_warning").withStyle(ChatFormatting.YELLOW),
-                center,
                 warnY,
+                this.cardWidth,
                 COLOR_TEXT_WARNING
             );
         } else if (!canEditTarget()) {
             int warnY = this.panelTop + this.panelHeight - (this.compact ? 35 : 41);
-            g.centeredText(
-                this.font,
+            drawCenteredFittedText(
+                g,
                 Component.translatable("hivemind.settings.non_leader_notice").withStyle(ChatFormatting.YELLOW),
-                center,
                 warnY,
+                this.cardWidth,
                 COLOR_TEXT_WARNING
             );
         }
@@ -765,7 +798,7 @@ public final class HiveMindInventorySlotsScreen extends HiveMindScreenBase {
 
             boolean synced = isSynced();
             Component stateLine;
-            if (this.isMainHand && !HiveMindInventorySlotsScreen.this.draftSlotSync.isAnyHotbarSlotSynced()) {
+            if (this.isMainHand && !HiveMindInventorySlotsScreen.this.draftSlotSync.areAllHotbarSlotsSynced()) {
                 stateLine = Component.translatable("hivemind.slots.tooltip.coupled_disabled").withStyle(ChatFormatting.GRAY);
             } else if (synced) {
                 stateLine = Component.translatable("hivemind.slots.tooltip.shared").withStyle(ChatFormatting.GREEN);

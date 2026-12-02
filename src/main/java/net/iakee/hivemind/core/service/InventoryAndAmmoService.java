@@ -187,6 +187,59 @@ public final class InventoryAndAmmoService {
         return a.getUUID().compareTo(b.getUUID());
     }
 
+    private static final EquipmentSlot[] ROUTED_EQUIPMENT_SLOTS = {
+        EquipmentSlot.OFFHAND,
+        EquipmentSlot.HEAD,
+        EquipmentSlot.CHEST,
+        EquipmentSlot.LEGS,
+        EquipmentSlot.FEET
+    };
+
+    /**
+     * Enforces BL-022.03 whenever a player enters/respawns in a Hive or its slot rules change: personal stacks kept
+     * for slots that the Hive now shares are dropped at the player's feet instead of staying hidden. A dead player
+     * keeps them stored until respawn, and an offline player keeps them until the next login.
+     *
+     * @return how many stacks were dropped
+     */
+    public int dropHiddenPersonalItemsOnHiveEntry(HiveMind hive, ServerPlayer player) {
+        HiveMindData data = this.ctx.data();
+        PersonalInventoryState personal = data.getPersonalStateIfPresent(player.getUUID());
+        if (personal == null || personal.isEmpty() || player.isDeadOrDying() || player.isRemoved()) {
+            // Queuing a dead player's stacks as Hive drops could hand them to another member, so keep them stored.
+            return 0;
+        }
+        HiveMindConfig.SlotSyncState state = hive.effectiveSettings().slotSyncState();
+        List<ItemStack> toDrop = new ArrayList<>();
+        for (int slot = 0; slot < personal.getItems().size(); slot++) {
+            if (!state.isInventorySlotSynced(slot)) {
+                continue;
+            }
+            ItemStack hidden = personal.getItems().get(slot);
+            if (!hidden.isEmpty()) {
+                personal.getItems().set(slot, ItemStack.EMPTY);
+                toDrop.add(hidden);
+            }
+        }
+        for (EquipmentSlot slot : ROUTED_EQUIPMENT_SLOTS) {
+            if (!state.isEquipmentSlotSynced(slot)) {
+                continue;
+            }
+            ItemStack hidden = personal.getEquipmentMap().remove(slot);
+            if (hidden != null && !hidden.isEmpty()) {
+                toDrop.add(hidden);
+            }
+        }
+        if (toDrop.isEmpty()) {
+            return 0;
+        }
+        for (ItemStack stack : toDrop) {
+            player.drop(stack, false, Prediction.SERVER_ONLY);
+        }
+        data.setDirty();
+        return toDrop.size();
+    }
+
     public void flushPendingSyncDrops(HiveMind hive, HiveMindData data, ServerPlayer player) {
         List<ItemStack> pending = hive.drainPendingSyncDrops();
         if (pending.isEmpty()) {
@@ -226,6 +279,33 @@ public final class InventoryAndAmmoService {
             this.ctx.data().setDirty();
         }
         syncSelectedSlotToMembers(hive, clamped, source);
+        Long lastPush = this.lastServerPushedSlotTicks.get(source.getUUID());
+        if (lastPush != null && currentGameTime() - lastPush <= SELECTED_SLOT_ECHO_WINDOW_TICKS && source.connection != null) {
+            // A slot pushed from another member may still be in flight to this client and would land after
+            // its own change, leaving client and server on different slots; confirm the final slot (BL-022.05).
+            source.connection.send(new ClientboundSetHeldSlotPacket(clamped));
+            recordServerPushedSlot(source);
+        }
+    }
+
+    /**
+     * Ticks after a server-sent held-slot packet during which a member's own slot change is echoed back,
+     * so a packet still in flight cannot leave their client on a stale slot. Must exceed the round-trip time.
+     */
+    static final long SELECTED_SLOT_ECHO_WINDOW_TICKS = 40L;
+    private final Map<UUID, Long> lastServerPushedSlotTicks = new HashMap<>();
+
+    private void recordServerPushedSlot(ServerPlayer player) {
+        long now = currentGameTime();
+        if (this.lastServerPushedSlotTicks.size() > 256) {
+            this.lastServerPushedSlotTicks.values().removeIf(tick -> now - tick > SELECTED_SLOT_ECHO_WINDOW_TICKS);
+        }
+        this.lastServerPushedSlotTicks.put(player.getUUID(), now);
+    }
+
+    private long currentGameTime() {
+        MinecraftServer server = this.ctx.server();
+        return server != null && server.overworld() != null ? server.overworld().getGameTime() : 0L;
     }
 
     public void syncSelectedSlotToMembers(HiveMind hive, int targetSlot, @Nullable ServerPlayer skipPlayer) {
@@ -255,6 +335,7 @@ public final class InventoryAndAmmoService {
         }
         if ((changed || sendPacketIfUnchanged) && player.connection != null) {
             player.connection.send(new ClientboundSetHeldSlotPacket(clamped));
+            recordServerPushedSlot(player);
         }
         ((HiveLivingEntityAccess) player).hivemind$detectEquipmentUpdates();
     }

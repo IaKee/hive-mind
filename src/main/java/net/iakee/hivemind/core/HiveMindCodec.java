@@ -146,6 +146,7 @@ public final class HiveMindCodec {
     private record ManagementState(
         Optional<String> leaderUuid,
         String leaderName,
+        String displayName,
         HivePrivacyMode privacy,
         String passwordHash,
         Map<String, String> knownMembers,
@@ -155,6 +156,7 @@ public final class HiveMindCodec {
     ) {
         static final ManagementState DEFAULT = new ManagementState(
             Optional.empty(),
+            "",
             "",
             HivePrivacyMode.OPEN,
             "",
@@ -166,13 +168,14 @@ public final class HiveMindCodec {
         static final Codec<ManagementState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.optionalFieldOf("leader_uuid").forGetter(ManagementState::leaderUuid),
             Codec.STRING.optionalFieldOf("leader_name", "").forGetter(ManagementState::leaderName),
+            Codec.STRING.optionalFieldOf("display_name", "").forGetter(ManagementState::displayName),
             HivePrivacyMode.CODEC.optionalFieldOf("privacy", HivePrivacyMode.OPEN).forGetter(ManagementState::privacy),
             Codec.STRING.optionalFieldOf("password_hash", "").forGetter(ManagementState::passwordHash),
             Codec.unboundedMap(Codec.STRING, Codec.STRING)
                 .optionalFieldOf("known_members", Map.of())
                 .forGetter(ManagementState::knownMembers),
             Codec.BOOL.optionalFieldOf("custom_settings", false).forGetter(ManagementState::customSettings),
-            HiveSettings.CODEC.optionalFieldOf("settings", HiveSettings.defaults()).forGetter(ManagementState::settings),
+            HiveSettings.persisted(HiveSettings.CODEC, "settings", HiveSettings.defaults()).forGetter(ManagementState::settings),
             Codec.BOOL.optionalFieldOf("managed").forGetter(ManagementState::managed)
         ).apply(instance, ManagementState::new));
     }
@@ -223,6 +226,7 @@ public final class HiveMindCodec {
             hive.applyManagementFromCodec(
                 leaderUuid,
                 management.leaderName(),
+                management.displayName(),
                 management.privacy(),
                 management.passwordHash(),
                 parsedMembers,
@@ -414,6 +418,7 @@ public final class HiveMindCodec {
         return new ManagementState(
             Optional.ofNullable(hive.getLeaderUuid()).map(UUID::toString),
             hive.getLeaderName(),
+            hive.getDisplayName(),
             hive.getPrivacyMode(),
             hive.passwordHashForCodec(),
             members,

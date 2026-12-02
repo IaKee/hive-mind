@@ -42,6 +42,7 @@ public class InventoryMixin implements HiveInventoryAccess {
         this.items = items;
     }
 
+    // Observe the committed slot, not the requested value, so server clamping cannot desync Hive main hands.
     @Inject(method = "setSelectedSlot", at = @At("RETURN"))
     private void hivemind$onSelectedSlotChanged(int selected, CallbackInfo ci) {
         if (!this.player.level().isClientSide() && this.player instanceof ServerPlayer serverPlayer) {
@@ -49,6 +50,7 @@ public class InventoryMixin implements HiveInventoryAccess {
         }
     }
 
+    // Death loot may belong at the selected Hive member; cancel vanilla only after moving every owned stack.
     @Inject(method = "dropAll", at = @At("HEAD"), cancellable = true)
     private void hivemind$redirectDeathDropAll(CallbackInfo ci) {
         ServerPlayer dropTarget = HiveMindManager.resolveDeathLootTarget(this.player);

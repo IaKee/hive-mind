@@ -58,8 +58,11 @@ public final class HiveMindConfig {
     public static final String KEY_DEFAULT_HIVE_JOIN_MODE = "defaultHiveJoinMode";
     public static final String KEY_DEFAULT_HIVE_MEMBERS = "defaultHiveMembers";
     public static final String KEY_ALLOW_NO_HIVE = "allowNoHive";
+    public static final String KEY_SHOW_KOFI_BUTTON = "showKofiButton";
+    public static final String KEY_HUMOROUS_DEATH_MESSAGES = "humorousDeathMessages";
 
-    public static final String DEFAULT_WORLD_HIVE_NAME = "world";
+    /** Blank means auto-use the server/world's level name for the global Hive. */
+    public static final String DEFAULT_WORLD_HIVE_NAME = "";
     public static final int MAX_DEFAULT_HIVE_NAME_LENGTH = 32;
 
     public static final float MIN_HUNGER_WEIGHT = 0.0F;
@@ -179,6 +182,7 @@ public final class HiveMindConfig {
 
     public enum ReloadStatus {
         LOADED,
+        LOADED_FROM_BACKUP,
         CREATED_DEFAULTS,
         FAILED_APPLIED_NOT_PERSISTED,
         FAILED_USING_DEFAULTS,
@@ -187,7 +191,9 @@ public final class HiveMindConfig {
 
     public record ReloadResult(ReloadStatus status, @Nullable String errorMessage) {
         public boolean isSuccess() {
-            return this.status == ReloadStatus.LOADED || this.status == ReloadStatus.CREATED_DEFAULTS;
+            return this.status == ReloadStatus.LOADED
+                || this.status == ReloadStatus.LOADED_FROM_BACKUP
+                || this.status == ReloadStatus.CREATED_DEFAULTS;
         }
     }
 
@@ -235,8 +241,12 @@ public final class HiveMindConfig {
             return (this.syncedInventorySlotsMask & HOTBAR_SLOT_MASK) != 0L;
         }
 
+        public boolean areAllHotbarSlotsSynced() {
+            return (this.syncedInventorySlotsMask & HOTBAR_SLOT_MASK) == HOTBAR_SLOT_MASK;
+        }
+
         public boolean isMainHandSynced() {
-            return this.syncMainHand && isAnyHotbarSlotSynced();
+            return this.syncMainHand && areAllHotbarSlotsSynced();
         }
 
         public boolean isInventorySlotSynced(int slot) {
@@ -415,6 +425,39 @@ public final class HiveMindConfig {
         return DEFAULT_STORE.setAllowNoHive(enabled);
     }
 
+    public static boolean isShowKofiButtonEnabled() {
+        return DEFAULT_STORE.isShowKofiButtonEnabled();
+    }
+
+    public static boolean setShowKofiButton(boolean enabled) {
+        return DEFAULT_STORE.setShowKofiButton(enabled);
+    }
+
+    public static String resolveDefaultHiveBaseName(net.minecraft.server.@Nullable MinecraftServer server) {
+        String configured = getDefaultHiveName();
+        if (!configured.isEmpty()) {
+            return configured;
+        }
+        if (server != null && server.getWorldData() != null) {
+            String levelName = server.getWorldData().getLevelName();
+            if (levelName != null && !levelName.isBlank()) {
+                String trimmed = levelName.trim();
+                return trimmed.length() > MAX_DEFAULT_HIVE_NAME_LENGTH
+                    ? trimmed.substring(0, MAX_DEFAULT_HIVE_NAME_LENGTH)
+                    : trimmed;
+            }
+        }
+        return "world";
+    }
+
+    public static String formatGlobalHiveDisplayName(@Nullable String baseName) {
+        String clean = (baseName == null || baseName.isBlank()) ? "world" : baseName.trim();
+        if (clean.toLowerCase(Locale.ROOT).endsWith(" hive")) {
+            return clean + " (Global)";
+        }
+        return clean + " Hive (Global)";
+    }
+
     public static boolean applyWorldHiveConfig(
         String defaultHiveName,
         DefaultHiveJoinMode defaultHiveJoinMode,
@@ -426,7 +469,8 @@ public final class HiveMindConfig {
             defaultHiveName,
             defaultHiveJoinMode,
             defaultHiveMembers,
-            allowNoHive
+            allowNoHive,
+            isShowKofiButtonEnabled()
         );
     }
 
@@ -437,12 +481,31 @@ public final class HiveMindConfig {
         String defaultHiveMembers,
         boolean allowNoHive
     ) {
+        return applyWorldHiveConfig(
+            visitorTutorialToasts,
+            defaultHiveName,
+            defaultHiveJoinMode,
+            defaultHiveMembers,
+            allowNoHive,
+            isShowKofiButtonEnabled()
+        );
+    }
+
+    public static boolean applyWorldHiveConfig(
+        boolean visitorTutorialToasts,
+        String defaultHiveName,
+        DefaultHiveJoinMode defaultHiveJoinMode,
+        String defaultHiveMembers,
+        boolean allowNoHive,
+        boolean showKofiButton
+    ) {
         return DEFAULT_STORE.applyWorldHiveConfig(
             visitorTutorialToasts,
             defaultHiveName,
             defaultHiveJoinMode,
             defaultHiveMembers,
-            allowNoHive
+            allowNoHive,
+            showKofiButton
         );
     }
 
@@ -589,6 +652,13 @@ public final class HiveMindConfig {
 
     public static boolean setComunism(boolean enabled) {
         return DEFAULT_STORE.setBooleanSetting(KEY_COMUNISM, enabled);
+    }
+
+    /**
+     * Server-file-only release policy switch. Intentionally has no setter exposed to commands or GUIs.
+     */
+    public static boolean areHumorousDeathMessagesEnabled() {
+        return DEFAULT_STORE.areHumorousDeathMessagesEnabled();
     }
 
     public static boolean isFriendlyPetsEnabled() {

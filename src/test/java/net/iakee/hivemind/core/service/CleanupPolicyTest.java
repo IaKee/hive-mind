@@ -65,6 +65,9 @@ class CleanupPolicyTest {
 
         assertFalse(HiveCleanupService.CleanupPolicy.isPersonalStateEligible(false, fiveDaysAgo, false, NOW_EPOCH, 0));
         assertFalse(HiveCleanupService.CleanupPolicy.isPersonalStateEligible(false, fiveDaysAgo, false, NOW_EPOCH, 30));
-        assertTrue(HiveCleanupService.CleanupPolicy.isPersonalStateEligible(false, thirtyOneDaysAgo, false, NOW_EPOCH, 30));
+        assertFalse(
+            HiveCleanupService.CleanupPolicy.isPersonalStateEligible(false, thirtyOneDaysAgo, false, NOW_EPOCH, 30),
+            "Cleanup must never expunge a non-empty personal state, regardless of age"
+        );
     }
 }

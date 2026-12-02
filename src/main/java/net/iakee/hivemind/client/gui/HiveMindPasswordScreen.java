@@ -7,6 +7,7 @@ import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -36,22 +37,26 @@ public final class HiveMindPasswordScreen extends HiveMindScreenBase {
     @Override
     protected void init() {
         super.init();
+        configurePanel(340, 160, 12, 8);
         int innerWidth = this.panelWidth - 24;
         int x = this.panelLeft + 12;
+        int labelY = headerBottom() + 6;
+        int passwordY = labelY + 11;
         String prevPwd = this.passwordBox != null ? this.passwordBox.getValue() : "";
         boolean prevMasked = this.passwordBox == null || this.passwordBox.isMasked();
 
         int pwdWidth = innerWidth - PASSWORD_TOGGLE_WIDTH - 4;
-        this.passwordBox = new PasswordEditBox(this.font, x, this.panelTop + 56, pwdWidth, 20, Component.translatable("hivemind.gui.password.label"));
+        this.passwordBox = new PasswordEditBox(this.font, x, passwordY, pwdWidth, CONTROL_HEIGHT, Component.translatable("hivemind.gui.password.label"));
         this.passwordBox.setMaxLength(64);
         this.passwordBox.setHint(Component.translatable("hivemind.gui.password.hint"));
         this.passwordBox.setMasked(prevMasked);
         this.passwordBox.setValue(prevPwd);
+        this.passwordBox.setTooltip(Tooltip.create(PASSWORD_REUSE_WARNING));
         this.passwordBox.setResponder(v -> this.validationError = null);
         this.addRenderableWidget(this.passwordBox);
-        this.addRenderableWidget(createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, this.panelTop + 56));
+        this.addRenderableWidget(createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, passwordY));
 
-        int btnY = this.panelTop + this.panelHeight - 30;
+        int btnY = footerTop(CONTROL_HEIGHT);
         int thirdW = (innerWidth - 12) / 3;
         this.addRenderableWidget(
             Button.builder(Component.translatable("hivemind.gui.join"), btn -> submitJoin())
@@ -103,10 +108,18 @@ public final class HiveMindPasswordScreen extends HiveMindScreenBase {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         int x = this.panelLeft + 12;
         int innerWidth = this.panelWidth - 24;
-        g.text(this.font, Component.translatable("hivemind.gui.password.label"), x, this.panelTop + 44, COLOR_TEXT_MUTED);
-        int nextY = drawWrappedText(g, PASSWORD_REUSE_WARNING, x, this.panelTop + 82, innerWidth, COLOR_TEXT_WARNING);
+        int labelY = headerBottom() + 6;
+        int passwordY = labelY + 11;
+        int noticeY = passwordY + CONTROL_HEIGHT + 5;
+        int footerY = footerTop(CONTROL_HEIGHT);
+        g.text(this.font, Component.translatable("hivemind.gui.password.label"), x, labelY, COLOR_TEXT_MUTED);
+        if (footerY - noticeY >= this.font.lineHeight * 2 + 4) {
+            drawWrappedText(g, PASSWORD_REUSE_WARNING, x, noticeY, innerWidth, COLOR_TEXT_WARNING, 2);
+        } else if (footerY - noticeY >= this.font.lineHeight + 2) {
+            g.text(this.font, fitText(PASSWORD_REUSE_WARNING.getString(), innerWidth), x, noticeY, COLOR_TEXT_WARNING);
+        }
         if (this.validationError != null) {
-            g.centeredText(this.font, this.validationError, this.panelLeft + this.panelWidth / 2, Math.max(nextY + 4, this.panelTop + 112), COLOR_TEXT_ERROR);
+            drawCenteredFittedText(g, this.validationError, footerY - 12, innerWidth, COLOR_TEXT_ERROR);
         }
     }
 }

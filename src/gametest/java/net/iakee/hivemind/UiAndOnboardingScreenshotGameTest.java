@@ -4,15 +4,28 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.client.ClientOnboardingToastController;
-import net.iakee.hivemind.client.HiveMindSettingsScreen;
+import net.iakee.hivemind.client.gui.HiveMindActiveGroupScreen;
+import net.iakee.hivemind.client.gui.HiveMindCreateHiveScreen;
+import net.iakee.hivemind.client.gui.HiveMindHubScreen;
+import net.iakee.hivemind.client.gui.HiveMindInventorySlotsScreen;
+import net.iakee.hivemind.client.gui.HiveMindInviteScreen;
+import net.iakee.hivemind.client.gui.HiveMindManageHiveScreen;
+import net.iakee.hivemind.client.gui.HiveMindPasswordScreen;
+import net.iakee.hivemind.client.gui.HiveMindSettingsHubScreen;
+import net.iakee.hivemind.config.DefaultHiveJoinMode;
 import net.iakee.hivemind.config.HiveMindConfig;
+import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveJoinMessageFormatter;
+import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
+import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.components.ComponentRenderUtils;
-import net.minecraft.client.gui.components.OptionsList;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -22,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -69,15 +83,15 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
 
         context.runOnClient(minecraft -> {
             HiveMindConfig.resetToDefaults();
-            minecraft.gui.setScreen(new HiveMindSettingsScreen(minecraft.gui.screen(), minecraft.options));
+            minecraft.gui.setScreen(new HiveMindSettingsHubScreen(minecraft.gui.screen()));
         });
-        context.waitFor(minecraft -> minecraft.gui.screen() instanceof HiveMindSettingsScreen);
+        context.waitFor(minecraft -> minecraft.gui.screen() instanceof HiveMindHubScreen);
         context.waitTicks(2);
 
         AtomicReference<Double> maxScrollRef = new AtomicReference<>(0.0);
         AtomicReference<Integer> stepSizeRef = new AtomicReference<>(140);
         context.runOnClient(minecraft -> {
-            OptionsList list = findOptionsList((HiveMindSettingsScreen) minecraft.gui.screen());
+            ContainerObjectSelectionList<?> list = findSettingsList((HiveMindHubScreen) minecraft.gui.screen());
             list.setScrollAmount(0.0);
             maxScrollRef.set((double) list.maxScrollAmount());
             stepSizeRef.set(Math.max(120, list.getHeight() - 36));
@@ -91,7 +105,7 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
         for (double scroll = step; scroll < maxScroll - 20.0; scroll += step, page++) {
             double targetScroll = scroll;
             context.runOnClient(minecraft -> {
-                OptionsList list = findOptionsList((HiveMindSettingsScreen) minecraft.gui.screen());
+                ContainerObjectSelectionList<?> list = findSettingsList((HiveMindHubScreen) minecraft.gui.screen());
                 list.setScrollAmount(targetScroll);
             });
             context.waitTicks(2);
@@ -99,7 +113,7 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
         }
 
         context.runOnClient(minecraft -> {
-            OptionsList list = findOptionsList((HiveMindSettingsScreen) minecraft.gui.screen());
+            ContainerObjectSelectionList<?> list = findSettingsList((HiveMindHubScreen) minecraft.gui.screen());
             list.setScrollAmount(Double.MAX_VALUE);
         });
         context.waitTicks(2);
@@ -110,7 +124,7 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
         context.runOnClient(minecraft -> {
             minecraft.options.guiScale().set(1);
             minecraft.resizeGui();
-            OptionsList list = findOptionsList((HiveMindSettingsScreen) minecraft.gui.screen());
+            ContainerObjectSelectionList<?> list = findSettingsList((HiveMindHubScreen) minecraft.gui.screen());
             list.setScrollAmount(0.0);
         });
         context.waitTicks(2);
@@ -132,6 +146,8 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
             singleplayer.getServer().runCommand("time set noon");
             singleplayer.getServer().runCommand("weather clear");
             context.waitTicks(12);
+
+            captureMenuScreenshots(context, destination);
 
             List<String> crowdNames = new ArrayList<>();
             crowdNames.add("Bob");
@@ -230,6 +246,153 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
         }
     }
 
+    private static void captureMenuScreenshots(ClientGameTestContext context, Path destination) {
+        String currentHiveId = HiveMindData.TEAM_HIVE_PREFIX + "Johnson";
+        String passwordHiveId = HiveMindData.TEAM_HIVE_PREFIX + "LongName";
+
+        context.runOnClient(minecraft -> {
+            UUID self = minecraft.player.getUUID();
+            List<HiveMindStateSyncPayload.MemberSummary> currentMembers = List.of(
+                new HiveMindStateSyncPayload.MemberSummary(self, minecraft.player.getScoreboardName(), true, true),
+                new HiveMindStateSyncPayload.MemberSummary(UUID.randomUUID(), "CartographerAlex", true, false),
+                new HiveMindStateSyncPayload.MemberSummary(UUID.randomUUID(), "OfflineBuilderWithLongName", false, false)
+            );
+            List<HiveMindStateSyncPayload.MemberSummary> globalMembers = List.of(
+                new HiveMindStateSyncPayload.MemberSummary(UUID.randomUUID(), "Player381", true, true),
+                new HiveMindStateSyncPayload.MemberSummary(UUID.randomUUID(), "VeryLongGlobalMemberName", false, false)
+            );
+            List<HiveMindStateSyncPayload.HiveSummary> hives = List.of(
+                new HiveMindStateSyncPayload.HiveSummary(
+                    HiveMindData.DEFAULT_HIVE_ID,
+                    "Overworld Hive (Global)",
+                    HivePrivacyMode.OPEN,
+                    "",
+                    1,
+                    2,
+                    false,
+                    false,
+                    true,
+                    globalMembers
+                ),
+                new HiveMindStateSyncPayload.HiveSummary(
+                    currentHiveId,
+                    "Johnson's Expeditionary Hive",
+                    HivePrivacyMode.PASSWORD,
+                    minecraft.player.getScoreboardName(),
+                    2,
+                    3,
+                    true,
+                    true,
+                    true,
+                    currentMembers
+                ),
+                new HiveMindStateSyncPayload.HiveSummary(
+                    passwordHiveId,
+                    "The Long-Named Architects Collective",
+                    HivePrivacyMode.PASSWORD,
+                    "ArchitectPrime",
+                    4,
+                    11,
+                    true,
+                    false,
+                    true,
+                    List.of()
+                )
+            );
+            ClientHiveState.update(new HiveMindStateSyncPayload(
+                currentHiveId,
+                "Johnson's Expeditionary Hive",
+                true,
+                false,
+                self,
+                minecraft.player.getScoreboardName(),
+                HivePrivacyMode.PASSWORD,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                false,
+                true,
+                true,
+                true,
+                "Overworld",
+                DefaultHiveJoinMode.EVERYONE,
+                "",
+                HiveSettings.defaults(),
+                currentMembers,
+                hives,
+                List.of(new HiveMindStateSyncPayload.InviteSummary(
+                    HiveMindData.TEAM_HIVE_PREFIX + "Explorers",
+                    "Interdimensional Explorers",
+                    "PortalKeeper"
+                )),
+                List.of(
+                    new HiveMindStateSyncPayload.PlayerSummary(UUID.randomUUID(), "PotentialMemberWithLongName", "Solo"),
+                    new HiveMindStateSyncPayload.PlayerSummary(UUID.randomUUID(), "SkyMiner", "Overworld Hive (Global)")
+                ),
+                List.of(new HiveMindStateSyncPayload.JoinRequestSummary(UUID.randomUUID(), "RequestingPlayer", "Solo")),
+                List.of()
+            ));
+            minecraft.gui.setScreen(new HiveMindHubScreen(HiveMindHubScreen.Tab.HIVES, null));
+        });
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-01-hives");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindActiveGroupScreen(null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-02-my-hive");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindCreateHiveScreen(null, null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-03-create");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindManageHiveScreen(null, null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-04-manage");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindInviteScreen(null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-05-invite");
+
+        context.runOnClient(minecraft -> {
+            HiveMindStateSyncPayload.HiveSummary target = ClientHiveState.getHiveSummary(passwordHiveId);
+            if (target == null) {
+                throw new AssertionError("Password-protected audit Hive missing");
+            }
+            minecraft.gui.setScreen(new HiveMindPasswordScreen(null, null, target));
+        });
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-06-password");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindInventorySlotsScreen(null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-07-slots");
+
+        context.getInput().resizeWindow(COMPACT_WIDTH, COMPACT_HEIGHT);
+        context.runOnClient(minecraft -> {
+            minecraft.options.guiScale().set(2);
+            minecraft.resizeGui();
+            minecraft.gui.setScreen(new HiveMindHubScreen(HiveMindHubScreen.Tab.HIVES, null));
+        });
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-08-hives-compact");
+
+        context.runOnClient(minecraft -> minecraft.gui.setScreen(new HiveMindManageHiveScreen(null, null)));
+        context.waitTicks(2);
+        takeShot(context, destination, "menu-09-manage-compact");
+
+        context.getInput().resizeWindow(DESKTOP_WIDTH, DESKTOP_HEIGHT);
+        context.runOnClient(minecraft -> {
+            minecraft.options.guiScale().set(2);
+            minecraft.resizeGui();
+            minecraft.gui.setScreen(null);
+            ClientHiveState.reset();
+        });
+        context.waitTicks(2);
+    }
+
     private static void captureToastCard(
         ClientGameTestContext context,
         Path destination,
@@ -250,13 +413,13 @@ public final class UiAndOnboardingScreenshotGameTest implements FabricClientGame
         );
     }
 
-    private static OptionsList findOptionsList(HiveMindSettingsScreen screen) {
+    private static ContainerObjectSelectionList<?> findSettingsList(HiveMindHubScreen screen) {
         for (var child : screen.children()) {
-            if (child instanceof OptionsList list) {
+            if (child instanceof ContainerObjectSelectionList<?> list) {
                 return list;
             }
         }
-        throw new AssertionError("OptionsList not found in HiveMindSettingsScreen");
+        throw new AssertionError("Settings list not found in HiveMindHubScreen");
     }
 
     private static String toPlainString(FormattedCharSequence sequence) {

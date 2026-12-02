@@ -22,6 +22,7 @@ import net.iakee.hivemind.core.HiveMindLang;
 import net.iakee.hivemind.core.PersonalInventoryState;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindOnboardingPayload;
+import net.minecraft.ChatFormatting;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.Direction;
 import net.minecraft.core.NonNullList;
@@ -30,9 +31,13 @@ import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ServerScoreboard;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Prediction;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.portal.TeleportTransition;
@@ -117,6 +122,11 @@ public final class TeamLifecycleService {
 
     public void onPlayerJoin(ServerPlayer player) {
         HiveMindData data = this.ctx.data();
+        if (data.consumePendingSoloWipe(player.getUUID()) && player.getTeam() == null) {
+            wipeAndRespawnPlayerSolo(player);
+            return;
+        }
+        boolean wasSolo = data.isSoloPlayer(player.getUUID());
         if (player.getTeam() == null) {
             DefaultHiveJoinMode joinMode = HiveMindConfig.getDefaultHiveJoinMode();
             if (!HiveMindConfig.isAllowNoHiveEnabled() && joinMode == DefaultHiveJoinMode.EVERYONE) {
@@ -132,8 +142,13 @@ public final class TeamLifecycleService {
         } else {
             data.removeSoloPlayer(player.getUUID());
         }
+        if (wasSolo && this.ctx.resolvePlayerHiveIdOrNull(player) != null) {
+            // Saved player data holds what they gathered while solo; keep it instead of overwriting it.
+            releaseSoloBelongings(player);
+        }
         attachPlayer(player, true, true);
         if (this.ctx.isAttached(player)) {
+            dropHiddenPersonalItemsOnHiveEntry(player);
             this.ctx.pendingPostLoadChecks().put(player.getUUID(), this.ctx.server().overworld().getGameTime() + 20L);
         }
     }
@@ -205,7 +220,7 @@ public final class TeamLifecycleService {
             }
         }
         int affinityPercent = settings.affinity();
-        String displayName = HiveManagementService.displayName(hiveId);
+        String displayName = HiveManagementService.displayName(hiveId, this.ctx.data(), this.ctx.server());
         Component summary = HiveJoinMessageFormatter.buildJoinSummaryMessageWithName(displayName, otherNames, affinityPercent);
         player.sendSystemMessage(HiveMindLang.localizeForPlayer(summary, player));
         if (HiveMindConfig.isVisitorTutorialToastsEnabled()) {
@@ -309,6 +324,7 @@ public final class TeamLifecycleService {
         hive.touchActivity(Instant.now().getEpochSecond(), this.ctx.server().overworld().getGameTime());
         data.setDirty();
         attachPlayer(newPlayer, false, true);
+        dropHiddenPersonalItemsOnHiveEntry(newPlayer);
         newPlayer.level().getChunkSource().chunkMap.move(newPlayer);
         syncGroundSleepStateToViewer(newPlayer);
         this.ctx.hiveManagement().syncStateToPlayer(newPlayer);
@@ -438,6 +454,7 @@ public final class TeamLifecycleService {
         data.addSoloPlayer(player.getUUID());
         data.removePersonalState(player.getUUID());
         data.setDirty();
+        this.ctx.hiveManagement().onPlayerHiveChanged(player.getUUID());
 
         if (player.isUsingItem()) {
             player.stopUsingItem();
@@ -499,6 +516,96 @@ public final class TeamLifecycleService {
             ));
         }
         HiveMindNetworking.syncUnderwaterToPlayer(target, false, false);
+    }
+
+    /**
+     * Drops everything a solo (unattached) player carries — inventory, armor/offhand, cursor stack,
+     * 2x2 crafting grid, Ender Chest and XP — at their feet right before they are attached to a Hive
+     * (BL-022.01). Attaching swaps the player's lists for the Hive's, so without this everything
+     * gathered outside a Hive would be discarded silently. Dropped stacks are then picked up into the
+     * Hive's shared/personal routing like any other loot. No-op for players already attached.
+     */
+    public void releaseSoloBelongings(ServerPlayer player) {
+        if (player == null || this.ctx.isAttached(player)) {
+            return;
+        }
+        List<ItemStack> drops = new ArrayList<>();
+        ItemStack carried = player.containerMenu.getCarried();
+        if (!carried.isEmpty()) {
+            drops.add(carried);
+            player.containerMenu.setCarried(ItemStack.EMPTY);
+        }
+        collectAndClear(player.inventoryMenu.getCraftSlots(), drops);
+        collectAndClear(player.getInventory(), drops);
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            ItemStack equipped = player.getItemBySlot(slot);
+            if (!equipped.isEmpty()) {
+                drops.add(equipped);
+                player.setItemSlot(slot, ItemStack.EMPTY);
+            }
+        }
+        collectAndClear(player.getEnderChestInventory(), drops);
+        for (ItemStack stack : drops) {
+            player.drop(stack, false, Prediction.SERVER_ONLY);
+        }
+
+        // totalExperience is not updated by level-only grants (e.g. /xp add levels), so derive points from the bar.
+        int xp = Math.max(Math.max(0, player.totalExperience), experiencePointsFor(player.experienceLevel, player.experienceProgress));
+        if (xp > 0 && player.level() instanceof ServerLevel serverLevel) {
+            ExperienceOrb.award(serverLevel, player.position(), xp);
+        }
+        player.setExperienceLevels(0);
+        player.setExperiencePoints(0);
+        player.experienceProgress = 0.0F;
+        player.totalExperience = 0;
+        if (!drops.isEmpty() || xp > 0) {
+            player.sendSystemMessage(HiveMindLang.localizeForPlayer(
+                HiveMindLang.translatable("hivemind.info.solo_belongings_dropped").withStyle(ChatFormatting.YELLOW),
+                player
+            ));
+        }
+    }
+
+    /**
+     * BL-022.03: on entering a Hive, personal stacks for slots this Hive shares would stay hidden, so drop them.
+     */
+    private void dropHiddenPersonalItemsOnHiveEntry(ServerPlayer player) {
+        HiveMind hive = this.ctx.getHiveForPlayer(player);
+        if (hive == null) {
+            return;
+        }
+        if (this.ctx.inventoryAndAmmo().dropHiddenPersonalItemsOnHiveEntry(hive, player) > 0) {
+            player.sendSystemMessage(HiveMindLang.localizeForPlayer(
+                HiveMindLang.translatable("hivemind.info.hidden_personal_items_dropped").withStyle(ChatFormatting.YELLOW),
+                player
+            ));
+        }
+    }
+
+    /** Experience points represented by {@code level} full levels plus {@code progress} of the next (vanilla curve). */
+    static int experiencePointsFor(int level, float progress) {
+        long points = 0L;
+        for (int l = 0; l < Math.max(0, level); l++) {
+            points += xpNeededForNextLevel(l);
+        }
+        points += Math.round(Mth.clamp(progress, 0.0F, 1.0F) * xpNeededForNextLevel(Math.max(0, level)));
+        return (int) Math.min(Integer.MAX_VALUE, points);
+    }
+
+    private static int xpNeededForNextLevel(int level) {
+        if (level >= 30) {
+            return 112 + (level - 30) * 9;
+        }
+        return level >= 15 ? 37 + (level - 15) * 5 : 7 + level * 2;
+    }
+
+    private static void collectAndClear(Container container, List<ItemStack> drops) {
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack stack = container.removeItemNoUpdate(i);
+            if (!stack.isEmpty()) {
+                drops.add(stack);
+            }
+        }
     }
 
     public void resyncPlayerFromHive(ServerPlayer player) {
@@ -657,9 +764,15 @@ public final class TeamLifecycleService {
                 if (!player.isDeadOrDying()) {
                     player.closeContainer();
                 }
+                if (currentHiveId == null && expectedHiveId != null) {
+                    // Solo -> Hive (create/join/invite/request/default or admin /team): detach would discard these.
+                    releaseSoloBelongings(player);
+                }
+                this.ctx.hiveManagement().onPlayerHiveChanged(player.getUUID());
                 detachPlayer(player);
                 if (expectedHiveId != null) {
                     attachPlayer(player, false, true);
+                    dropHiddenPersonalItemsOnHiveEntry(player);
                 } else {
                     HiveMindNetworking.syncUnderwaterToPlayer(player, false, false);
                 }
@@ -717,11 +830,18 @@ public final class TeamLifecycleService {
                 && player.getTeam() == null
                 && data.isSoloPlayer(player.getUUID())) {
                 data.removeSoloPlayer(player.getUUID());
+                if (!player.isDeadOrDying()) {
+                    player.closeContainer();
+                }
+                releaseSoloBelongings(player);
+                this.ctx.hiveManagement().onPlayerHiveChanged(player.getUUID());
                 attachPlayer(player, false, true);
+                dropHiddenPersonalItemsOnHiveEntry(player);
                 continue;
             }
             HiveMind hive = this.ctx.getHiveForPlayer(player);
             if (hive != null && !hive.isCustomSettings()) {
+                dropHiddenPersonalItemsOnHiveEntry(player);
                 resyncPlayerFromHive(player, false);
                 HiveMindNetworking.syncToPlayer(player, hive.effectiveSettings());
             }
@@ -748,6 +868,7 @@ public final class TeamLifecycleService {
         this.ctx.sharedStorage().onHiveSettingsChanged(hive);
         String hiveId = hive.getId();
         for (ServerPlayer member : this.ctx.getOnlineMembers(hiveId)) {
+            dropHiddenPersonalItemsOnHiveEntry(member);
             resyncPlayerFromHive(member, false);
             HiveMindNetworking.syncToPlayer(member, nextSettings);
         }

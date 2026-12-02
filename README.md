@@ -4,11 +4,13 @@
 
 # Hive Mind
 
-> **Estado: pré-publicação.** O projeto possui testes unitários, GameTests de servidor, um Client GameTest de fumaça e validação automática de idiomas. Uma publicação responsável ainda depende da matriz manual de cliente/multiplayer e da confirmação de autoria/licença dos assets gráficos. Consulte [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
+> **Estado: candidato beta pré-publicação (`0.1.0-beta`).** O projeto possui testes unitários, GameTests de servidor, Client GameTests e validação automática de idiomas. A publicação manual pelo titular ainda depende da matriz de cliente/multiplayer, screenshots finais e demais pendências de lançamento. Consulte [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
+
+> **Nota visual:** o ícone e a arte de capa do mod são **meramente ilustrativos** do funcionamento compartilhado entre jogadores dentro do jogo.
 
 Hive Mind (anteriormente *One Inventory, Many Regrets*) é um mod Fabric para Minecraft que transforma jogadores do mesmo **hive group** em uma mente coletiva. Um mesmo mundo ou servidor pode manter de **0 a N hive groups** funcionando simultaneamente sem conflito entre eles, e cada pessoa participa de **exatamente um hive group por vez** (por design). Por padrão, jogadores sem equipe entram no hive `default`; equipes do placar (`/team`) criam hive groups separados. Inventário e vários estados de progressão são compartilhados dentro de cada hive, enquanto afinidade e opções de servidor controlam quanto dos efeitos, dano e recursos circula pelos membros do hive.
 
-Este repositório ainda não representa uma versão publicada ou suportada em uma loja de mods. O valor `1.0.0` existe nos metadados de build, mas não há release, changelog ou matriz de compatibilidade que o valide como versão estável.
+Este repositório ainda não representa uma versão final estável publicada em uma loja de mods. A versão `0.1.0-beta` nos metadados de build sinaliza o estágio de **beta aberto** (pré-lançamento), enquanto pendências de publicação, testes manuais e matriz de compatibilidade ainda estão sendo concluídos.
 
 ## Recursos implementados
 
@@ -57,7 +59,7 @@ Não há matriz de compatibilidade com outros mods. A implementação usa muitos
 1. Faça backup do mundo e dos inventários dos jogadores. O mod altera estado persistente compartilhado e regras de morte.
 2. Instale Fabric Loader compatível com Minecraft 26.3.
 3. Coloque Fabric API compatível na pasta `mods`.
-4. Coloque `hivemind-1.0.0.jar` na pasta `mods`. Não use o arquivo `-sources.jar`.
+4. Coloque `hivemind-0.1.0-beta.jar` na pasta `mods`. Não use o arquivo `-sources.jar`.
 5. Inicie o jogo/servidor e confira o log por falhas de Mixin ou configuração.
 
 Até que os bloqueios de publicação sejam resolvidos, gere o JAR localmente em vez de redistribuir um artefato deste checkout.
@@ -88,14 +90,15 @@ Comandos disponíveis (restritos ao host de Singleplayer/LAN, operadores de serv
 /hivemind cleanup confirm [dias]
 ```
 
-Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `/hivemind settings hive <id>` aceita `default` (`world`), `<nomeDaEquipe>` ou `"team:<nomeDaEquipe>"` para auditar ou ajustar regras de uma Hive específica (e `inherit` remove a personalização para voltar a herdar o config global). `cleanup dry-run` lista hive groups de equipes removidas/órfãs, hive groups de equipes vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save, enquanto `cleanup confirm` executa o expurgo (padrão: `0` dias para equipes já removidas do placar e `30` dias de inatividade para equipes vazias existentes e estados pessoais não vazios).
+Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `/hivemind settings hive <id>` aceita `default`, `<nomeDaEquipe>` ou `"team:<nomeDaEquipe>"` para auditar ou ajustar regras de uma Hive específica (e `inherit` remove a personalização para voltar a herdar o config global). A grade também pode ser alterada por `/hivemind settings [hive <id>] slots ...`. `cleanup dry-run` lista Hives de equipes removidas/órfãs, Hives vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save; `cleanup confirm` força um save e cria primeiro `backups/hivemind-cleanup-<timestamp>.zip`, abortando o expurgo se o backup falhar.
 
 ## Configuração e Gerenciamento de Hives
 
 O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/servidor, pressione **`H`** (configurável em Controles) ou abra **Opções → Hive Mind** para acessar o gerenciamento de Hives:
 
-- **`world` (`default`):** hive compartilhado padrão onde jogadores sem equipe entram automaticamente. Jogadores que estão no `world` ou em uma Hive gerenciada podem criar uma nova Hive, entrar em Hives abertas/com senha, aceitar convites ou sair para voltar ao `world`.
-- **Hives personalizados (gerenciados pela GUI):** qualquer jogador no `world` ou em uma Hive gerenciada pode criar um hive (`Aberta`, `Com Senha` ou `Só Convite`), aceitar convites ou sair para voltar ao `world`. O **Líder** (inclusive quando offline, com liderança persistente) pode convidar jogadores, transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive. Ações destrutivas na GUI (sair, sair como último membro com perda permanente do estado compartilhado da Hive, dissolver a Hive, expulsar membro e transferir liderança) exibem tela de confirmação explícita.
+- **Hive global (`default`):** Hive compartilhada padrão, nomeada a partir do mundo quando `defaultHiveName` fica vazio. `defaultHiveJoinMode` controla somente logins novos (`everyone`, `selected` ou `nobody`); mudar para `nobody`/`selected` não retira membros já anexados.
+- **Hives personalizadas (gerenciadas pela GUI):** jogadores podem criar uma Hive (`Aberta`, `Com Senha` ou `Só Convite`), entrar diretamente, enviar pedido de entrada ou aceitar convites. Por padrão, só o Líder aprova pedidos e envia convites (`invitePermission=leader_only`), embora cada Hive possa optar por `any_member` ou `admin_only`. O Líder pode transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive.
+- **Modo solo:** quando `allowNoHive=true`, sair para solo apaga inventário pessoal, slots pessoais, Ender Chest, XP e spawn de cama antes do respawn. Um jogador solo colocado em `/team` por admin e depois removido volta para a Hive global mesmo se o modo padrão for `nobody`.
 - **Equipes `/team` atribuídas por admin (não gerenciadas):** equipes criadas externamente via `/team` não são gerenciadas pela GUI. Quem está em uma equipe não gerenciada **não** pode sair, criar Hive, entrar em outra Hive nem aceitar convites pela interface (o botão de sair fica bloqueado; apenas o Host/OP move esse jogador), e equipes não gerenciadas ficam ocultas na lista para não-admins.
 - **Autoridade de regras de compartilhamento:** cada Hive possui sua própria configuração (`HiveSettings`). Jogadores que **não** são Líder da Hive nem Host/OP não veem nem alteram as regras de compartilhamento (veem apenas o gerenciador de Hives e apoio Ko-fi). Host/OP (incluindo console/RCON) também pode auditar e ajustar regras do `world` e de qualquer Hive customizada via `/hivemind settings` e `/hivemind settings hive <id>`.
 
@@ -105,6 +108,11 @@ O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/ser
 | --- | ---: | --- |
 | `affinity` | `100` | intensidade do vínculo, de 0 a 100% |
 | `visitorTutorialToasts` | `true` | exibe 4 cartões tutoriais de boas-vindas ao entrar no mundo/servidor |
+| `defaultHiveName` | vazio | nome base da Hive global; vazio usa o nome do mundo |
+| `defaultHiveJoinMode` | `everyone` | adesão de novos logins à Hive global (`everyone`, `selected`, `nobody`) |
+| `defaultHiveMembers` | vazio | nomes/UUIDs autorizados quando o modo é `selected` |
+| `allowNoHive` | `true` | permite sair para o modo solo destrutivo |
+| `invitePermission` | `leader_only` | quem convida/aprova (`leader_only`, `any_member`, `admin_only`) |
 | `hungerWeight` | `1.0` | peso da fome compartilhada |
 | `xpWeight` | `1.0` | peso da experiência compartilhada |
 | `sharedKnockback` | `true` | compartilha knockback |
@@ -121,10 +129,12 @@ O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/ser
 | `lavaDamageMode` | `1x` | controla dano de lava com múltiplos membros (`1x` cap ou `nx` multiplicativo) |
 | `underwaterBreathMode` | `1x` | controla gasto de fôlego subaquático com múltiplos membros (`1x` cap ou `nx` multiplicativo) |
 | `dotDamageMode` | `1x` | controla danos contínuos (fogo, poison, wither, congelamento, cacto, bagas, bafo do dragão) entre múltiplos membros (`1x` cap ou `nx` multiplicativo) |
-| `comunism` | `false` | usa uma mensagem humorística coletiva ao morrer de fome |
+| `comunism` | `false` | ativa a regra coletiva de fome; a cópia humorística ainda depende de `humorousDeathMessages` |
+| `humorousDeathMessages` | `false` | setting somente de arquivo; libera as mensagens `death.hivemind.comunism.*` (não aparece em GUI/comandos) |
 | `syncEffects` | `true` | sincroniza efeitos de status com duração entre os membros do grupo |
 | `syncHotbar` | `true` | sincroniza os 9 slots da hotbar, independente de onde o cursor de cada membro aponta |
-| `syncMainHand` | `false` | requer `syncHotbar`; sincroniza também o slot/item selecionado na mão principal (apenas o item, sem propagar estados *in-use* como puxar arco) |
+| `syncedInventorySlots` | `0-35` | máscara/lista dos slots compartilhados (`all`, `none`, `hotbar`, `main` ou faixas como `0-8,12`) |
+| `syncMainHand` | `false` | requer todos os 9 slots `0-8` compartilhados; sincroniza a seleção, sem propagar estados *in-use* |
 | `syncOffHand` | `false` | sincroniza a mão secundária |
 | `syncHelmet` | `true` | sincroniza capacete |
 | `syncChestplate` | `true` | sincroniza peitoral |
@@ -132,7 +142,7 @@ O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/ser
 | `syncBoots` | `true` | sincroniza botas |
 | `sharedStorage` | `false` | abre baús, barris, Ender Chest, Shulker Box, funis e ejetores remotamente para todo o hive com sync anti-duplicação |
 
-> **Observação sobre desligamento de slots em runtime:** ao desativar a sincronização da hotbar (`syncHotbar`), da mão secundária (`syncOffHand`) ou de qualquer slot de armadura em tempo real, o servidor cancela usos ativos da mão afetada, remove o item atualmente compartilhado e o dropa no mundo (junto ao operador ou membro prioritário do grupo, ou na fila do próximo login se o grupo estiver offline) antes de liberar os slots individuais — evitando duplicação entre integrantes. Já `syncMainHand` requer `syncHotbar` ativo e sincroniza apenas a seleção da mão principal (o item em si, sem estados *in-use* como puxar flecha no arco); desativar apenas `syncMainHand` não dropa itens, apenas devolve a seleção independente do cursor da hotbar.
+> **Observação sobre slots em runtime:** itens pessoais nunca ficam ocultos quando um slot passa a ser compartilhado: eles são dropados aos pés do jogador, imediatamente ou no próximo login se ele estiver offline. Ao liberar slots compartilhados, o item compartilhado atual também é dropado antes de restaurar o armazenamento individual. `syncMainHand` só fica efetivo com os 9 slots da hotbar compartilhados; desligá-lo não dropa itens, pois altera apenas o cursor selecionado.
 
 ### Efeitos replicados em afinidade parcial (`0% < affinity < 100%`)
 
@@ -153,7 +163,7 @@ Quando a afinidade está entre `1%` e `99%`, efeitos puramente numéricos/perió
 
 Para efeitos numéricos/de atributo (`Speed`, `Slowness`, `Haste`, `Mining Fatigue`, `Strength`, `Weakness`, `Jump Boost`, `Resistance`, `Luck`, `Unluck`), o mod aplica interpolação **grosso + fino (5:1)**: cada nível vanilla equivale a **5 níveis** da contraparte fracionária (`fast_walking`, `heavy_step`, `nimble_hands`, `weary_hands`, `might_surge`, `feeble_grip`, `spring_step`, `warding_aura`, `minor_fortune`, `minor_jinx`). Por exemplo, `Speed II` a `60%` de afinidade gera `Speed I` (ajuste grosso) + `Fast Walking I` (ajuste fino, total `+24%`); a cada `5` níveis finos acumulados ocorre a promoção automática para `1` nível completo do efeito original. Abaixo de `1` unidade fina, o nível fino I acumula duração escalada.
 
-Efeitos de outros mods ou não mapeados utilizam fallback determinístico de escala de duração (`duração × afinidade`) com acumulador de resto fracionário e amplificador preservado. Ao alterar a afinidade para `100%` ou `0%`, desativar `syncEffects` ou sair do grupo, os efeitos replicados são removidos automaticamente.
+Efeitos de outros mods ou não mapeados utilizam fallback determinístico de escala de duração (`duração × afinidade`) com acumulador de resto fracionário e amplificador preservado. Ao alterar a afinidade para `100%` ou `0%`, desativar `syncEffects` ou sair do grupo, os efeitos replicados próprios do mod são removidos. Ao desligar `syncEffects`, buffs vanilla já ativos não são apagados à força: expiram naturalmente.
 
 ## Build e testes para contribuidores
 
@@ -176,7 +186,7 @@ export JAVA_HOME=/caminho/para/jdk-25
 O task `build` executa os testes unitários e os GameTests de servidor configurados. O Client GameTest possui task própria porque abre o cliente gráfico:
 
 ```text
-node scripts/validate-translations.mjs
+node scripts/validate-translations.mjs --strict-all
 ./gradlew test
 ./gradlew runGameTest
 ./gradlew runClientGameTest
@@ -187,8 +197,8 @@ No Linux, o CI executa o último comando com `xvfb-run` e renderização por sof
 Artefatos esperados:
 
 ```text
-build/libs/hivemind-1.0.0.jar
-build/libs/hivemind-1.0.0-sources.jar
+build/libs/hivemind-0.1.0-beta.jar
+build/libs/hivemind-0.1.0-beta-sources.jar
 ```
 
 ## Solução de problemas
@@ -205,31 +215,34 @@ Confirme exatamente as versões da tabela acima e teste sem outros mods além de
 
 Alterações feitas na tela de opções a partir do menu principal aplicam-se apenas aos padrões locais de mundos Singleplayer/LAN que você hospedar. Para alterar um servidor dedicado, use `/hivemind settings` (ou `/hivemind settings hive <id>`) como operador/console/RCON, ou edite `config/hivemind.properties` e execute `/hivemind settings reload`. Jogadores sem OP não têm acesso aos comandos nem às regras de `world`.
 
+Se a carga inicial de `hivemind.properties` detectar conteúdo corrompido e existir um `.bak` válido, o mod recupera o último backup e restaura o arquivo principal. Um reload inválido durante a execução preserva a configuração ativa.
+
+### Cliente desconectado ao entrar
+
+Hive Mind exige o mod nos dois lados. O handshake de protocolo desconecta clientes vanilla, clientes sem Hive Mind e versões com protocolo incompatível antes do login completo, exibindo o motivo e as versões esperada/recebida quando disponíveis.
+
 ### Itens mudaram ou foram dropados após desligar `sync*` ou trocar de equipe
 
 Ao desativar `syncHotbar`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Desativar apenas `syncMainHand` (enquanto `syncHotbar` continua ativo) não dropa itens, pois os 9 slots da hotbar permanecem compartilhados — cada membro apenas volta a apontar o cursor da hotbar de forma independente. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece no hive de origem e o jogador passa a usar o estado do hive de destino (e qualquer munição reservada em *draw* é devolvida ao hive anterior).
 
 ### Texto em inglês em outro idioma
 
-Releases incluem somente `en_us` e `pt_br`, os dois idiomas oficialmente suportados. Os outros 143 JSONs são rascunhos experimentais, sem revisão humana garantida, e não são empacotados. A política e o processo de contribuição estão em [TRANSLATIONS.md](TRANSLATIONS.md).
+Releases incluem `en_us` e `pt_br` como idiomas oficialmente suportados e também empacotam 143 rascunhos experimentais não revisados. Esses rascunhos podem conter terminologia antiga ou fallback em inglês; a política e o processo de contribuição estão em [TRANSLATIONS.md](TRANSLATIONS.md).
 
 ## Limitações conhecidas
 
 - cada jogador participa de apenas um hive group por vez (por design, via vínculo único de equipe no placar ou `default`), enquanto um mundo/servidor suporta de 0 a N hive groups simultâneos;
-- a cobertura automatizada de cliente valida a tela de opções (`HiveMindSettingsScreen` em 640×360, acoplamento de controles e rodapé) e estados puros de cliente em JUnit; HUD, TAB, áudio e variações visuais ainda exigem validação manual;
+- a cobertura automatizada de cliente valida UI, HUD, TAB, áudio subaquático e um par remoto dedicado; percepção em hardware real, dois clientes gráficos simultâneos e variações visuais finais ainda exigem validação manual;
 - clientes vanilla e combinações com outros mods ainda não foram validados;
-- os 143 rascunhos de idioma experimentais não são distribuídos, possuem `206` chaves legadas (`205` correspondentes às `335` chaves de referência, `130` pendentes e `1` chave legada extra) além da terminologia pré-rename, e precisam de atualização/revisão/procedência para futura promoção;
-- a autoria/origem dos PNGs está inventariada, mas aguarda declaração explícita do titular;
+- os 143 rascunhos de idioma experimentais são distribuídos com o mesmo esquema de `431` chaves, mas continuam não revisados e podem exibir fallback em inglês ou terminologia pré-rename;
 - hive groups e inventários pessoais persistidos não são expurgados automaticamente (o expurgo é manual via `/hivemind cleanup dry-run|confirm`);
-- não há screenshots finais, changelog, notas de versão nem automação de publicação;
-- o ícone atual é um PNG 256×256 com fundo branco e lettering manual; sua adequação visual à loja ainda precisa de decisão do autor.
+- ainda faltam screenshots finais; publicação e páginas de loja são etapas manuais do titular, com notas candidatas em `CHANGELOG.md`.
 
 ## Roadmap resumido
 
-1. Executar a matriz manual de cliente, áudio e multiplayer real ([docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md)) e validar compatibilidade com cliente vanilla/mods populares.
+1. Executar a matriz manual de cliente, áudio e multiplayer real ([docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md)) e validar o handshake com cliente vanilla; a matriz com outros mods foi dispensada na v1.
 2. Obter revisão humana antes de promover qualquer idioma experimental.
-3. Produzir screenshots, ícone final, changelog e pipeline de release reproduzível.
-
+3. Produzir screenshots finais e testar a instalação limpa antes da publicação manual; lockfile, verificação SHA-256, wrapper e Actions do CI já estão fixados.
 
 ## Contribuição
 
@@ -253,24 +266,24 @@ Código-fonte: <https://github.com/IaKee/hive-mind>
 
 O código e o conteúdo original de titularidade do projeto estão disponíveis sob a [MIT License](LICENSE), copyright 2025–2026 Giordano Souza (`iakee`). O manifesto Fabric foi alinhado para `MIT`.
 
-Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapper Gradle mantêm os avisos Apache-2.0 presentes nos próprios arquivos. As 143 traduções experimentais sem procedência documentada não são tratadas como MIT nem incluídas no JAR. O inventário de exceções está em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), também incluído no artefato.
+Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapper Gradle mantêm os avisos Apache-2.0 presentes nos próprios arquivos. As 143 traduções experimentais são empacotadas como rascunhos não revisados, sem alegação de tradução humana. O inventário de exceções está em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), também incluído no artefato.
 
 ## Checklist de publicação
 
 - [x] Build reproduzido localmente com Java 25.
-- [x] 83 GameTests de servidor, 55 testes JUnit (20 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
+- [x] 95 GameTests de servidor, 68 testes JUnit (23 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
 - [x] README de pré-publicação criado e atualizado.
 - [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
 - [x] URL do código-fonte verificada.
-- [x] Publicar apenas `en_us` e `pt_br`; validar JSON, cobertura e placeholders no CI.
+- [x] Empacotar os 143 rascunhos experimentais junto de `en_us`/`pt_br`; validar os 145 JSONs, 431 chaves e placeholders no CI.
 - [x] Registrar escopo da MIT e avisos de terceiros.
 - [x] Adicionar testes unitários e Client GameTest em CI/Xvfb.
-- [ ] Confirmar direitos e origem dos PNGs inventariados.
+- [x] Assets gráficos próprios/editados manualmente confirmados sem atribuição pendente a terceiros (ícone meramente ilustrativo).
 - [ ] Executar e registrar o roteiro manual de cliente/multiplayer real.
-- [ ] Validar cliente sem mod e uma matriz de compatibilidade.
+- [ ] Validar o handshake com cliente sem mod; matriz com outros mods dispensada na v1 e incompatibilidades serão registradas conforme relatos.
 - [x] Corrigir ou remover a homepage sem DNS (substituída pelo repositório no GitHub em `fabric.mod.json`).
-- [ ] Criar screenshots e decidir o ícone final.
-- [ ] Criar changelog, notas de versão e política de suporte.
-- [ ] Fixar dependências de build reproduzíveis e revisar supply chain.
-- [ ] Gerar um JAR limpo, conferir seu conteúdo e testar instalação do artefato final.
-- [ ] Publicar somente após revisão manual deste checklist.
+- [ ] Criar screenshots finais para a página da loja.
+- [x] Criar changelog, notas de versão e política de suporte.
+- [x] Fixar dependências de build reproduzíveis e revisar supply chain (`gradle.lockfile`, verification metadata SHA-256, checksum do wrapper e Actions por commit SHA).
+- [ ] Testar instalação limpa do JAR já gerado e inspecionado (`hivemind-0.1.0-beta.jar`).
+- [ ] Etapa manual do titular: publicar somente após revisão deste checklist.

@@ -20,7 +20,7 @@ class HiveSettingsTest {
         assertFalse(defaults.isMainHandSynced());
         assertFalse(defaults.isEquipmentSlotSynced(EquipmentSlot.MAINHAND));
         assertFalse(defaults.isEquipmentSlotSynced(EquipmentSlot.OFFHAND));
-        assertEquals(HiveInvitePermission.ANY_MEMBER, defaults.invitePermission());
+        assertEquals(HiveInvitePermission.LEADER_ONLY, defaults.invitePermission());
 
         HiveSettings leaderOnly = defaults.withInvitePermission(HiveInvitePermission.LEADER_ONLY);
         assertEquals(HiveInvitePermission.LEADER_ONLY, leaderOnly.invitePermission());
@@ -28,6 +28,10 @@ class HiveSettingsTest {
         HiveSettings mainHandOn = defaults.withBooleanSetting(HiveMindConfig.KEY_SYNC_MAIN_HAND, true).sanitized();
         assertTrue(mainHandOn.isMainHandSynced());
         assertTrue(mainHandOn.isEquipmentSlotSynced(EquipmentSlot.MAINHAND));
+
+        HiveSettings partialHotbar = mainHandOn.withInventorySlotSynced(8, false);
+        assertTrue(partialHotbar.isHotbarSlotSynced(0));
+        assertFalse(partialHotbar.isMainHandSynced(), "Main-hand sync requires all nine hotbar slots");
 
         HiveSettings custom = mainHandOn
             .withAffinity(250)
@@ -88,5 +92,34 @@ class HiveSettingsTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("36"));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("5-2"));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> HiveSettings.parseSlotMask("invalid"));
+    }
+
+    /**
+     * BL-022.04: values equal to the codec default must still be written, so a later default change cannot
+     * silently rewrite saved per-Hive settings.
+     */
+    @Test
+    void codecWritesDefaultValuedFieldsExplicitly() {
+        com.google.gson.JsonObject encoded = HiveSettings.CODEC
+            .encodeStart(com.mojang.serialization.JsonOps.INSTANCE, HiveSettings.defaults())
+            .getOrThrow()
+            .getAsJsonObject();
+        assertTrue(encoded.has("slots") && encoded.has("combat_death") && encoded.has("progression_audio"),
+            "Default-valued groups must be written");
+        assertTrue(encoded.has("shared_storage") && encoded.has("invite_permission"), "Default-valued top-level fields must be written");
+        com.google.gson.JsonObject slots = encoded.getAsJsonObject("slots");
+        assertTrue(slots.has("sync_main_hand") && slots.has("sync_off_hand"), "Default-valued slot flags must be written");
+        assertFalse(slots.get("sync_off_hand").getAsBoolean());
+
+        HiveSettings decoded = HiveSettings.CODEC
+            .parse(com.mojang.serialization.JsonOps.INSTANCE, encoded)
+            .getOrThrow();
+        assertEquals(HiveSettings.defaults(), decoded);
+
+        // Missing fields still fall back to the defaults on read.
+        HiveSettings fromEmpty = HiveSettings.CODEC
+            .parse(com.mojang.serialization.JsonOps.INSTANCE, new com.google.gson.JsonObject())
+            .getOrThrow();
+        assertEquals(HiveSettings.defaults(), fromEmpty);
     }
 }

@@ -151,13 +151,9 @@ public final class HiveCleanupService {
             if (isOnline) {
                 return false;
             }
-            if (empty) {
-                return true;
-            }
-            if (inactiveRetentionDays <= 0) {
-                return false;
-            }
-            return lastActiveEpoch > 0L && (nowEpochSeconds - lastActiveEpoch) >= (long) inactiveRetentionDays * SECONDS_PER_DAY;
+            // Personal state containing items is never an eligible cleanup target: it may be the only copy of an
+            // offline member's stacks waiting to be restored or dropped after a slot/Hive transition (BL-022.03).
+            return empty;
         }
     }
 

@@ -1,15 +1,21 @@
 package net.iakee.hivemind.client.gui;
 
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.iakee.hivemind.client.ClientHiveActions;
 import net.iakee.hivemind.client.ClientHiveState;
 import net.iakee.hivemind.config.HivePrivacyMode;
+import net.iakee.hivemind.core.HivePhoneticNames;
 import net.iakee.hivemind.core.service.HiveManagementService;
+import net.iakee.hivemind.network.HiveMindStateSyncPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -36,14 +42,20 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
     @Override
     protected void init() {
         super.init();
+        configurePanel(340, 180, 12, 8);
         int innerWidth = this.panelWidth - 24;
         int x = this.panelLeft + 12;
+        int nameLabelY = headerBottom() + 3;
+        int nameBoxY = nameLabelY + 11;
+        int privacyY = nameBoxY + CONTROL_HEIGHT + 8;
+        int passwordLabelY = privacyY + CONTROL_HEIGHT + 6;
+        int passwordBoxY = passwordLabelY + 11;
 
-        String prevName = this.nameBox != null ? this.nameBox.getValue() : "";
+        String prevName = this.nameBox != null ? this.nameBox.getValue() : nextPhoneticSuggestion();
         String prevPwd = this.passwordBox != null ? this.passwordBox.getValue() : "";
         boolean prevMasked = this.passwordBox == null || this.passwordBox.isMasked();
 
-        this.nameBox = new EditBox(this.font, x, this.panelTop + 40, innerWidth, 20, Component.translatable("hivemind.gui.create.name_label"));
+        this.nameBox = new EditBox(this.font, x, nameBoxY, innerWidth, CONTROL_HEIGHT, Component.translatable("hivemind.gui.create.name_label"));
         this.nameBox.setMaxLength(32);
         this.nameBox.setHint(Component.translatable("hivemind.gui.create.name_hint"));
         this.nameBox.setValue(prevName);
@@ -57,9 +69,9 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
             .withValues(HivePrivacyMode.values())
             .create(
                 x,
-                this.panelTop + 68,
+                privacyY,
                 innerWidth,
-                20,
+                CONTROL_HEIGHT,
                 Component.translatable("hivemind.gui.privacy.label"),
                 (btn, mode) -> {
                     this.privacyMode = mode;
@@ -70,19 +82,20 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
         this.addRenderableWidget(privacyButton);
 
         int pwdWidth = innerWidth - PASSWORD_TOGGLE_WIDTH - 4;
-        this.passwordBox = new PasswordEditBox(this.font, x, this.panelTop + 104, pwdWidth, 20, Component.translatable("hivemind.gui.password.label"));
+        this.passwordBox = new PasswordEditBox(this.font, x, passwordBoxY, pwdWidth, CONTROL_HEIGHT, Component.translatable("hivemind.gui.password.label"));
         this.passwordBox.setMaxLength(64);
         this.passwordBox.setHint(Component.translatable("hivemind.gui.password.hint"));
         this.passwordBox.setMasked(prevMasked);
         this.passwordBox.setValue(prevPwd);
+        this.passwordBox.setTooltip(Tooltip.create(PASSWORD_REUSE_WARNING));
         this.passwordBox.setResponder(v -> this.validationError = null);
         this.addRenderableWidget(this.passwordBox);
 
-        this.toggleMaskButton = createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, this.panelTop + 104);
+        this.toggleMaskButton = createPasswordMaskToggleButton(this.passwordBox, x + pwdWidth + 4, passwordBoxY);
         this.addRenderableWidget(this.toggleMaskButton);
         updatePasswordVisibility();
 
-        int btnY = this.panelTop + this.panelHeight - 30;
+        int btnY = footerTop(CONTROL_HEIGHT);
         int halfW = (innerWidth - 6) / 2;
         this.addRenderableWidget(
             Button.builder(Component.translatable("hivemind.gui.create.confirm"), btn -> submitCreate())
@@ -109,11 +122,31 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
         }
     }
 
+    private static String nextPhoneticSuggestion() {
+        Set<String> taken = new HashSet<>();
+        for (HiveMindStateSyncPayload.HiveSummary hive : ClientHiveState.getHives()) {
+            if (!hive.hiveId().isBlank()) {
+                taken.add(hive.hiveId().toLowerCase(Locale.ROOT));
+            }
+            if (!hive.displayName().isBlank()) {
+                taken.add(hive.displayName().toLowerCase(Locale.ROOT));
+            }
+        }
+        return HivePhoneticNames.nextAvailableName(taken);
+    }
+
     private void submitCreate() {
-        String normalized = HiveManagementService.normalizeTeamName(this.nameBox.getValue());
-        if (normalized == null) {
-            this.validationError = Component.translatable("hivemind.gui.error.invalid_name");
-            return;
+        String raw = this.nameBox.getValue().trim();
+        final String resolvedName;
+        if (raw.isEmpty()) {
+            resolvedName = "";
+        } else {
+            String normalized = HiveManagementService.normalizeDisplayName(raw);
+            if (normalized == null) {
+                this.validationError = Component.translatable("hivemind.gui.error.invalid_name");
+                return;
+            }
+            resolvedName = normalized;
         }
         String password = this.privacyMode == HivePrivacyMode.PASSWORD ? this.passwordBox.getValue() : "";
         if (this.privacyMode == HivePrivacyMode.PASSWORD && password.isBlank()) {
@@ -123,16 +156,16 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
         HivePrivacyMode mode = this.privacyMode;
         ClientHiveActions.runDeparture(this.minecraft, this, () -> {
             this.awaitingCreation = true;
-            ClientHiveActions.createHive(normalized, mode, password);
+            ClientHiveActions.createHive(resolvedName, mode, password);
         });
     }
 
     @Override
     protected void onHiveStateUpdated() {
-        if (this.awaitingCreation && !ClientHiveState.isWorldDefault()) {
+        if (this.awaitingCreation && ClientHiveState.isInHive() && !ClientHiveState.isWorldDefault()) {
             this.awaitingCreation = false;
             if (this.minecraft != null) {
-                this.minecraft.gui.setScreen(new HiveMindActiveGroupScreen(this.rootParent));
+                this.minecraft.gui.setScreen(ClientHiveActions.createPrimaryHiveScreen(this.rootParent));
             }
             return;
         }
@@ -144,13 +177,28 @@ public final class HiveMindCreateHiveScreen extends HiveMindScreenBase {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         int x = this.panelLeft + 12;
         int innerWidth = this.panelWidth - 24;
-        g.text(this.font, Component.translatable("hivemind.gui.create.name_label"), x, this.panelTop + 29, COLOR_TEXT_MUTED);
+        int nameLabelY = headerBottom() + 3;
+        int privacyY = nameLabelY + 11 + CONTROL_HEIGHT + 8;
+        int passwordLabelY = privacyY + CONTROL_HEIGHT + 6;
+        int passwordBoxY = passwordLabelY + 11;
+        int footerY = footerTop(CONTROL_HEIGHT);
+        g.text(this.font, fitText(Component.translatable("hivemind.gui.create.name_label").getString(), innerWidth), x, nameLabelY, COLOR_TEXT_MUTED);
         if (this.privacyMode == HivePrivacyMode.PASSWORD) {
-            g.text(this.font, Component.translatable("hivemind.gui.password.label"), x, this.panelTop + 93, COLOR_TEXT_MUTED);
-            drawWrappedText(g, PASSWORD_REUSE_WARNING, x, this.panelTop + 128, innerWidth, COLOR_TEXT_WARNING);
+            g.text(this.font, Component.translatable("hivemind.gui.password.label"), x, passwordLabelY, COLOR_TEXT_MUTED);
+            int noticeY = passwordBoxY + CONTROL_HEIGHT + 4;
+            if (footerY - noticeY >= this.font.lineHeight * 2 + 4) {
+                drawWrappedText(g, PASSWORD_REUSE_WARNING, x, noticeY, innerWidth, COLOR_TEXT_WARNING, 2);
+            } else if (footerY - noticeY >= this.font.lineHeight + 2) {
+                g.text(this.font, fitText(PASSWORD_REUSE_WARNING.getString(), innerWidth), x, noticeY, COLOR_TEXT_WARNING);
+            }
+        } else {
+            String hintKey = this.privacyMode == HivePrivacyMode.INVITE_ONLY
+                ? "hivemind.gui.privacy.invite_only_hint"
+                : "hivemind.gui.privacy.open_hint";
+            drawWrappedText(g, Component.translatable(hintKey), x, passwordLabelY, innerWidth, COLOR_TEXT_MUTED, 2);
         }
         if (this.validationError != null) {
-            g.centeredText(this.font, this.validationError, this.panelLeft + this.panelWidth / 2, this.panelTop + this.panelHeight - 44, COLOR_TEXT_ERROR);
+            drawCenteredFittedText(g, this.validationError, footerY - 12, innerWidth, COLOR_TEXT_ERROR);
         }
     }
 }

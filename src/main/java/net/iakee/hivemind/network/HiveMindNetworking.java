@@ -1,25 +1,39 @@
 package net.iakee.hivemind.network;
 
+import net.fabricmc.fabric.api.networking.v1.FabricServerConfigurationPacketListenerImpl;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.iakee.hivemind.HiveMindMod;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMindManager;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ConfigurationTask;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * Registers custom payloads and pushes active bond affinity percentages to connected clients.
  */
 public final class HiveMindNetworking {
+    private static final Set<ServerConfigurationPacketListenerImpl> PENDING_HANDSHAKES =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     private static boolean registered = false;
     private static @Nullable BiConsumer<ServerPlayer, CustomPacketPayload> testFeedObserver = null;
     private static @Nullable BiConsumer<ServerPlayer, HiveMindStateSyncPayload> testStateSyncObserver = null;
@@ -32,6 +46,63 @@ public final class HiveMindNetworking {
             return;
         }
         registered = true;
+        PayloadTypeRegistry.clientboundConfiguration().register(HiveMindHandshakePayload.TYPE, HiveMindHandshakePayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundConfiguration().register(HiveMindHandshakePayload.TYPE, HiveMindHandshakePayload.STREAM_CODEC);
+
+        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+            String serverVersion = HiveMindHandshakePayload.currentModVersion();
+            if (!ServerConfigurationNetworking.canSend(handler, HiveMindHandshakePayload.TYPE)) {
+                String reason = HiveMindHandshakePayload.evaluateClientHandshake(
+                    HiveMindHandshakePayload.PROTOCOL_VERSION,
+                    serverVersion,
+                    false,
+                    null
+                ).disconnectReason();
+                HiveMindMod.LOGGER.warn("Disconnecting client without Hive Mind handshake support: {}", reason);
+                handler.disconnect(Component.literal(reason != null ? reason : "This server requires Hive Mind."));
+                return;
+            }
+            PENDING_HANDSHAKES.add(handler);
+            ((FabricServerConfigurationPacketListenerImpl) handler).addTask(
+                new HiveMindHandshakeTask(HiveMindHandshakePayload.PROTOCOL_VERSION, serverVersion)
+            );
+        });
+        ServerConfigurationConnectionEvents.DISCONNECT.register((handler, server) -> PENDING_HANDSHAKES.remove(handler));
+
+        ServerConfigurationNetworking.registerGlobalReceiver(
+            HiveMindHandshakePayload.TYPE,
+            (payload, context) -> context.server().execute(() -> {
+                ServerConfigurationPacketListenerImpl listener = context.packetListener();
+                if (!listener.isAcceptingMessages() || !PENDING_HANDSHAKES.remove(listener)) {
+                    return;
+                }
+                String serverVersion = HiveMindHandshakePayload.currentModVersion();
+                HiveMindHandshakePayload.HandshakeDecision decision = HiveMindHandshakePayload.evaluateClientHandshake(
+                    HiveMindHandshakePayload.PROTOCOL_VERSION,
+                    serverVersion,
+                    true,
+                    payload
+                );
+                if (!decision.accepted()) {
+                    String reason = decision.disconnectReason() != null
+                        ? decision.disconnectReason()
+                        : "Hive Mind protocol mismatch.";
+                    HiveMindMod.LOGGER.warn("Rejecting Hive Mind handshake: {}", reason);
+                    listener.disconnect(Component.literal(reason));
+                    return;
+                }
+                if (decision.modVersionDiffers()) {
+                    HiveMindMod.LOGGER.info(
+                        "Accepted Hive Mind client version {} for server {} (protocol {}).",
+                        payload.modVersion(),
+                        serverVersion,
+                        HiveMindHandshakePayload.PROTOCOL_VERSION
+                    );
+                }
+                ((FabricServerConfigurationPacketListenerImpl) listener).completeTask(HiveMindHandshakePayload.TASK_TYPE);
+            })
+        );
+
         PayloadTypeRegistry.clientboundPlay().register(HiveMindBondSyncPayload.TYPE, HiveMindBondSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindUnderwaterSyncPayload.TYPE, HiveMindUnderwaterSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HiveMindTranslucencySyncPayload.TYPE, HiveMindTranslucencySyncPayload.STREAM_CODEC);
@@ -287,6 +358,20 @@ public final class HiveMindNetworking {
             if (player.connection != null && ServerPlayNetworking.canSend(player, HiveMindBondSyncPayload.TYPE)) {
                 ServerPlayNetworking.send(player, payload);
             }
+        }
+    }
+
+    private record HiveMindHandshakeTask(int protocolVersion, String modVersion) implements ConfigurationTask {
+        @Override
+        public void start(Consumer<Packet<?>> sender) {
+            sender.accept(ServerConfigurationNetworking.createClientboundPacket(
+                new HiveMindHandshakePayload(this.protocolVersion, this.modVersion)
+            ));
+        }
+
+        @Override
+        public Type type() {
+            return HiveMindHandshakePayload.TASK_TYPE;
         }
     }
 }

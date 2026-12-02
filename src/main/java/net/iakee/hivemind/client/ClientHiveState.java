@@ -76,7 +76,12 @@ public final class ClientHiveState {
 
     public static boolean isAllowNoHive() {
         HiveMindStateSyncPayload s = state;
-        return s != null && s.allowNoHive();
+        return s == null ? HiveMindConfig.isAllowNoHiveEnabled() : s.allowNoHive();
+    }
+
+    public static boolean isShowKofiButton() {
+        HiveMindStateSyncPayload s = state;
+        return s == null ? HiveMindConfig.isShowKofiButtonEnabled() : s.showKofiButton();
     }
 
     public static boolean isWorldDefault() {
@@ -165,7 +170,9 @@ public final class ClientHiveState {
 
     public static String getCurrentHiveDisplayName() {
         HiveMindStateSyncPayload s = state;
-        return s != null ? s.currentHiveDisplayName() : "world";
+        return s != null
+            ? s.currentHiveDisplayName()
+            : HiveMindConfig.formatGlobalHiveDisplayName(HiveMindConfig.resolveDefaultHiveBaseName(null));
     }
 
     public static @Nullable UUID getCurrentLeaderUuid() {
@@ -196,6 +203,18 @@ public final class ClientHiveState {
     public static List<HiveMindStateSyncPayload.HiveSummary> getHives() {
         HiveMindStateSyncPayload s = state;
         return s != null ? s.hives() : List.of();
+    }
+
+    public static HiveMindStateSyncPayload.@Nullable HiveSummary getHiveSummary(String hiveId) {
+        if (hiveId == null || hiveId.isEmpty()) {
+            return null;
+        }
+        for (HiveMindStateSyncPayload.HiveSummary hive : getHives()) {
+            if (hiveId.equals(hive.hiveId())) {
+                return hive;
+            }
+        }
+        return null;
     }
 
     public static List<HiveMindStateSyncPayload.InviteSummary> getPendingInvites() {

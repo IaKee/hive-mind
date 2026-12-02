@@ -459,12 +459,19 @@ public final class HiveMindContexts {
         }
     }
 
+    /**
+     * A pending request to join {@code hiveId}. {@code originHiveId} is where the requester stood when asking
+     * ({@code null} = solo) and {@code originDeletionAcknowledged} records whether leaving it would already
+     * delete it then (the client confirmed that via {@code runDeparture}); approval re-checks both (BL-022.02).
+     */
     public record JoinRequest(
         String hiveId,
         UUID requesterUuid,
         String requesterName,
         long createdTick,
-        long expiresAtTick
+        long expiresAtTick,
+        @Nullable String originHiveId,
+        boolean originDeletionAcknowledged
     ) {
         public boolean isExpired(long currentTick) {
             return currentTick >= this.expiresAtTick;

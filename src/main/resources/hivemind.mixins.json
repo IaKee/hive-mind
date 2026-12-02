@@ -16,6 +16,7 @@
 		"EntityMixin",
 		"FoodDataMixin",
 		"FoxMixin",
+		"HelpCommandMixin",
 		"HopperMenuMixin",
 		"InfestedMobEffectMixin",
 		"InventoryMixin",
@@ -62,6 +63,7 @@
 		"client.MultiPlayerGameModeMixin",
 		"client.OptionsScreenMixin",
 		"client.PlayerTabOverlayMixin",
+		"client.ToastManagerMixin",
 		"client.UnderLiquidAmbientSoundInstanceMixin",
 		"client.UnderLiquidSubSoundMixin",
 		"client.UnderwaterAmbientSoundHandlerMixin"

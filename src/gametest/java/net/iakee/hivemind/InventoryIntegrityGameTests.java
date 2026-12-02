@@ -405,16 +405,22 @@ public class InventoryIntegrityGameTests {
                 "Hotbar slot 0 must become personal/empty when syncHotbar is disabled");
             bobDrops1.forEach(Entity::discard);
 
-            // Personal slot 1 remains isolated when syncHotbar toggles ON and back OFF
+            // Re-sharing a personal slot drops its item immediately instead of hiding and later restoring it.
             alice.getInventory().setItem(1, new ItemStack(Items.EMERALD, 1));
             HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, true);
+            List<ItemEntity> resharedDrops = level.getEntitiesOfClass(ItemEntity.class, new AABB(alicePos).inflate(4.0D));
+            int resharedEmeralds = resharedDrops.stream()
+                .filter(e -> e.getItem().is(Items.EMERALD))
+                .mapToInt(e -> e.getItem().getCount())
+                .sum();
             helper.assertTrue(alice.getInventory().getItem(1).isEmpty() && bob.getInventory().getItem(1).isEmpty(),
                 "Re-enabling syncHotbar must NOT bring back previously dropped diamonds or leak Alice's personal emerald");
+            helper.assertTrue(resharedEmeralds == 1,
+                "Re-enabling syncHotbar must drop Alice's personal emerald instead of hiding it (got " + resharedEmeralds + ")");
+            resharedDrops.forEach(Entity::discard);
             HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, false);
-            helper.assertTrue(alice.getInventory().getItem(1).is(Items.EMERALD)
-                    && alice.getInventory().getItem(1).getCount() == 1
-                    && bob.getInventory().getItem(1).isEmpty(),
-                "Disabling syncHotbar again must restore Alice's personal emerald without duplication");
+            helper.assertTrue(alice.getInventory().getItem(1).isEmpty() && bob.getInventory().getItem(1).isEmpty(),
+                "Disabling syncHotbar again must not resurrect the personal emerald that was already dropped");
 
             // 2. Disabling syncHotbar while Alice draws a bow stops use & drops bow canonically
             HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_HOTBAR, true);
@@ -1017,6 +1023,56 @@ public class InventoryIntegrityGameTests {
             HiveMindConfig.setSyncOffHand(prevOff);
             HiveMindManager.onConfigChanged(server);
             cleanupPlayers(server, alice, bob, charlie);
+        }
+    }
+
+    /**
+     * BL-022.05: when a teammate's slot push may still be in flight to Bob, Bob's own later slot change must be
+     * echoed back to him, otherwise the stale push lands after it and leaves his client on another slot.
+     */
+    @GameTest
+    public void testMainHandConcurrentSlotChangeEchoesFinalSlotToSource(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = helper.getLevel();
+        boolean prevHotbar = HiveMindConfig.isSyncHotbarEnabled();
+        boolean prevMain = HiveMindConfig.isSyncMainHandEnabled();
+        boolean prevOff = HiveMindConfig.isSyncOffHandEnabled();
+
+        TestPlayerHandle aliceHandle = spawnTestPlayerWithChannel(server, level, "RaceAlice");
+        TestPlayerHandle bobHandle = spawnTestPlayerWithChannel(server, level, "RaceBob");
+        ServerPlayer alice = aliceHandle.player();
+        ServerPlayer bob = bobHandle.player();
+        try {
+            HiveMindManager.resetConfigToDefaults(server, alice);
+            HiveMindManager.applyBooleanSetting(server, alice, HiveMindConfig.KEY_SYNC_MAIN_HAND, true);
+            helper.assertTrue(HiveMindConfig.isMainHandSynced(), "syncMainHand must be effective for this test");
+
+            // Alice selects 3: the server pushes 3 to Bob (that packet may still be travelling to his client).
+            alice.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(3));
+            helper.assertTrue(bob.getInventory().getSelectedSlot() == 3, "Bob must follow Alice to slot 3");
+
+            // Bob's client had already moved to 5 before seeing that push; the server must confirm 5 back to Bob.
+            bobHandle.channel().outboundMessages().clear();
+            bob.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(5));
+            boolean bobGotEcho = false;
+            Object msg;
+            while ((msg = bobHandle.channel().outboundMessages().poll()) != null) {
+                if (msg instanceof ClientboundSetHeldSlotPacket held && held.slot() == 5) {
+                    bobGotEcho = true;
+                }
+            }
+            helper.assertTrue(bobGotEcho, "Bob must get ClientboundSetHeldSlotPacket(5) so a stale push cannot desync him");
+            helper.assertTrue(
+                alice.getInventory().getSelectedSlot() == 5 && bob.getInventory().getSelectedSlot() == 5,
+                "Both members must end on Bob's final slot 5"
+            );
+            helper.succeed();
+        } finally {
+            HiveMindConfig.setSyncHotbar(prevHotbar);
+            HiveMindConfig.setSyncMainHand(prevMain);
+            HiveMindConfig.setSyncOffHand(prevOff);
+            HiveMindManager.onConfigChanged(server);
+            cleanupPlayers(server, alice, bob);
         }
     }
 }

@@ -459,10 +459,10 @@ public class CombatAndDeathGameTests {
             Component charlieMsg = HiveMindManager.getLastHiveDeathMessage(server, charlie.getUUID());
             helper.assertTrue(bobMsg != null
                 && bobMsg.getContents() instanceof TranslatableContents btc
-                && "death.hivemind.comunism.group".equals(btc.getKey()),
-                "Victim Bob should get death.hivemind.comunism.group (got " + bobMsg + ")");
+                && "death.hivemind.starve.group".equals(btc.getKey()),
+                "Humorous death messages are file-only and OFF by default, so Bob should get the neutral starvation key (got " + bobMsg + ")");
             helper.assertTrue(aliceMsg != null && aliceMsg.equals(bobMsg) && charlieMsg != null && charlieMsg.equals(bobMsg),
-                "All teammates should share the collective communism starvation message on death screens");
+                "All teammates should share the collective neutral starvation message on death screens");
             String text = bobMsg.getString();
             helper.assertTrue(text.contains("HiveAlice15") && text.contains("HiveBob15") && text.contains("HiveCharlie15"),
                 "Collective communism message must include all living party members (got '" + text + "')");

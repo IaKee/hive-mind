@@ -177,6 +177,9 @@ public class PersistenceAndConfigGameTests {
         hive.setXpRemainder(0.375D);
         hive.setXpLevelRemainder(0.625D);
         UUID remPlayer = UUID.fromString("11111111-2222-3333-4444-555555555555");
+        UUID pendingWipePlayer = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        original.addSoloPlayer(pendingWipePlayer);
+        original.markPendingSoloWipe(pendingWipePlayer);
         hive.setDamageRemainder(remPlayer, 0.45D);
         hive.setHealRemainder(remPlayer, 0.25D);
         hive.setAbsorptionRemainder(remPlayer, 0.35D);
@@ -250,6 +253,8 @@ public class PersistenceAndConfigGameTests {
             helper.assertTrue(restored.getKnownRecipes().contains(anyRecipe.id()), "Restored recipe missing");
         }
         helper.assertTrue(restored.getEffects().containsKey(MobEffects.HASTE), "Restored Haste effect missing");
+        helper.assertTrue(decoded.isSoloPlayer(pendingWipePlayer), "Restored solo-player marker missing");
+        helper.assertTrue(decoded.hasPendingSoloWipe(pendingWipePlayer), "Restored pending solo wipe marker missing");
 
         helper.succeed();
     }
@@ -555,7 +560,7 @@ public class PersistenceAndConfigGameTests {
             helper.assertTrue(data.getPersonalStateIfPresent(emptyLeaveId) == null,
                 "Leaving with an empty PersonalInventoryState must prune it immediately");
 
-            // 2. Seed an orphaned deleted team, an inactive empty team (35 days old), and stale vs recent personal states
+            // 2. Seed an orphaned deleted team, an inactive empty team (35 days old), and old/recent non-empty personal states
             HiveMind orphanHive = data.getOrCreate(orphanHiveId);
             orphanHive.markInitializedEmpty();
             orphanHive.markOrphaned(1_000L);
@@ -578,7 +583,7 @@ public class PersistenceAndConfigGameTests {
 
             int dryRun = server.getCommands().getDispatcher()
                 .execute("hivemind cleanup dry-run", server.createCommandSourceStack());
-            helper.assertTrue(dryRun >= 3, "Dry-run must find orphaned team, stale empty team, and stale personal state");
+            helper.assertTrue(dryRun >= 2, "Dry-run must find the orphaned team and stale empty team");
             helper.assertTrue(data.getIfPresent(orphanHiveId) != null
                     && data.getIfPresent(emptyHiveId) != null
                     && data.getPersonalStateIfPresent(stalePersonalId) != null,
@@ -586,12 +591,13 @@ public class PersistenceAndConfigGameTests {
 
             int executed = server.getCommands().getDispatcher()
                 .execute("hivemind cleanup confirm", server.createCommandSourceStack());
-            helper.assertTrue(executed >= 3, "Confirmed cleanup must report purged entries");
+            helper.assertTrue(executed >= 2, "Confirmed cleanup must report the two purgeable entries");
             helper.assertTrue(data.getIfPresent(orphanHiveId) == null, "Orphaned team hive must be purged");
             helper.assertTrue(data.getIfPresent(emptyHiveId) == null, "Inactive empty team hive >30d must be purged");
-            helper.assertTrue(data.getPersonalStateIfPresent(stalePersonalId) == null, "Stale personal state >30d must be purged");
+            helper.assertTrue(data.getPersonalStateIfPresent(stalePersonalId) != null,
+                "Cleanup must never purge a non-empty personal state, even after 30 days");
             helper.assertTrue(data.getPersonalStateIfPresent(recentPersonalId) != null,
-                "Recent non-empty personal state must be preserved by 30-day retention");
+                "Recent non-empty personal state must also be preserved");
             helper.assertTrue(data.getIfPresent(HiveMindData.DEFAULT_HIVE_ID) != null,
                 "Default hive must never be purged by cleanup");
 

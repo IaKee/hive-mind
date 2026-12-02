@@ -8,6 +8,7 @@ import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.core.HiveMind;
 import net.iakee.hivemind.core.HiveMindData;
 import net.iakee.hivemind.core.HiveMindLang;
+import net.iakee.hivemind.core.HivePhoneticNames;
 import net.iakee.hivemind.network.HiveMindHiveActionPayload;
 import net.iakee.hivemind.network.HiveMindNetworking;
 import net.iakee.hivemind.network.HiveMindStateSyncPayload;
@@ -95,17 +96,48 @@ public final class HiveManagementService {
         pruneJoinRequestsForPlayer(playerUuid);
     }
 
+    /**
+     * Called whenever a player's Hive membership changes (attach/detach reconciliation, solo wipe):
+     * drops their outgoing join requests, which were consented to from the previous Hive (BL-022.02).
+     */
+    public void onPlayerHiveChanged(UUID playerUuid) {
+        if (playerUuid == null) {
+            return;
+        }
+        boolean hadRequests = false;
+        for (Map<UUID, HiveMindContexts.JoinRequest> requests : this.ctx.pendingJoinRequests().values()) {
+            if (requests.containsKey(playerUuid)) {
+                hadRequests = true;
+                break;
+            }
+        }
+        if (hadRequests) {
+            pruneJoinRequestsForPlayer(playerUuid);
+            this.pendingStateSyncPlayers.add(playerUuid);
+        }
+    }
+
     public void onHiveRemoved(String hiveId) {
         pruneInvitesForHive(hiveId);
         pruneJoinRequestsForHive(hiveId);
     }
 
     public static String displayName(String hiveId) {
+        return displayName(hiveId, null, null);
+    }
+
+    public static String displayName(String hiveId, @Nullable HiveMindData data, @Nullable MinecraftServer server) {
         if (HiveMindData.DEFAULT_HIVE_ID.equals(hiveId)) {
-            return HiveMindConfig.getDefaultHiveName();
+            return HiveMindConfig.formatGlobalHiveDisplayName(HiveMindConfig.resolveDefaultHiveBaseName(server));
         }
         if (hiveId == null || hiveId.isBlank()) {
             return "";
+        }
+        if (data != null) {
+            HiveMind hive = data.getIfPresent(hiveId);
+            if (hive != null && !hive.getDisplayName().isBlank()) {
+                return hive.getDisplayName();
+            }
         }
         if (hiveId.startsWith(HiveMindData.TEAM_HIVE_PREFIX)) {
             return hiveId.substring(HiveMindData.TEAM_HIVE_PREFIX.length());
@@ -113,21 +145,92 @@ public final class HiveManagementService {
         return hiveId;
     }
 
+    public String resolveDisplayName(String hiveId) {
+        return displayName(hiveId, this.ctx.data(), this.ctx.server());
+    }
+
+    public static @Nullable String normalizeDisplayName(@Nullable String rawName) {
+        if (rawName == null) {
+            return null;
+        }
+        String collapsed = rawName.trim().replaceAll("\\s+", " ");
+        if (collapsed.isEmpty()) {
+            return null;
+        }
+        String teamName = normalizeTeamName(collapsed);
+        return teamName != null ? collapsed : null;
+    }
+
     public static @Nullable String normalizeTeamName(@Nullable String rawName) {
         if (rawName == null) {
             return null;
         }
-        String trimmed = rawName.trim();
-        if (!VALID_TEAM_NAME.matcher(trimmed).matches()) {
+        String collapsed = rawName.trim().replaceAll("\\s+", " ");
+        String teamCandidate = collapsed.replace(' ', '_');
+        if (!VALID_TEAM_NAME.matcher(teamCandidate).matches()) {
             return null;
         }
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (HiveMindData.DEFAULT_HIVE_ID.equals(lower)
-            || WORLD_DISPLAY_NAME.equals(lower)
-            || HiveMindConfig.getDefaultHiveName().toLowerCase(Locale.ROOT).equals(lower)) {
+        String lowerTeam = teamCandidate.toLowerCase(Locale.ROOT);
+        String lowerDisplay = collapsed.toLowerCase(Locale.ROOT);
+        String configuredDefault = HiveMindConfig.getDefaultHiveName().toLowerCase(Locale.ROOT);
+        if (HiveMindData.DEFAULT_HIVE_ID.equals(lowerTeam)
+            || WORLD_DISPLAY_NAME.equals(lowerTeam)
+            || (!configuredDefault.isEmpty() && (configuredDefault.equals(lowerTeam) || configuredDefault.equals(lowerDisplay)))) {
             return null;
         }
-        return trimmed;
+        return teamCandidate;
+    }
+
+    private String generatePhoneticDisplayName(ServerScoreboard scoreboard, HiveMindData data, MinecraftServer server) {
+        Set<String> taken = new HashSet<>();
+        taken.add(HiveMindData.DEFAULT_HIVE_ID);
+        taken.add(WORLD_DISPLAY_NAME);
+        String globalBase = HiveMindConfig.resolveDefaultHiveBaseName(server).toLowerCase(Locale.ROOT);
+        taken.add(globalBase);
+        taken.add(globalBase.replace(' ', '_'));
+        for (PlayerTeam team : scoreboard.getPlayerTeams()) {
+            taken.add(team.getName().toLowerCase(Locale.ROOT));
+            taken.add(team.getName().replace('_', ' ').toLowerCase(Locale.ROOT));
+        }
+        for (HiveMind hive : data.getAll()) {
+            if (!hive.isOrphaned() && !hive.getDisplayName().isBlank()) {
+                taken.add(hive.getDisplayName().toLowerCase(Locale.ROOT));
+            }
+        }
+        return HivePhoneticNames.nextAvailableName(taken);
+    }
+
+    /**
+     * Prevents the global Hive label from becoming indistinguishable from an existing team/Hive.
+     * Spaces and underscores are equivalent because GUI-created team names replace spaces with underscores.
+     */
+    public boolean isDefaultHiveNameAvailable(@Nullable String rawName) {
+        String cleanName = HiveMindConfig.sanitizeDefaultHiveName(rawName);
+        if (cleanName.isEmpty()) {
+            return true;
+        }
+        String candidate = collisionKey(cleanName);
+        for (PlayerTeam team : this.ctx.server().getScoreboard().getPlayerTeams()) {
+            if (candidate.equals(collisionKey(team.getName()))) {
+                return false;
+            }
+        }
+        for (HiveMind hive : this.ctx.data().getAll()) {
+            if (!hive.isWorldDefaultHive()
+                && !hive.isOrphaned()
+                && !hive.getDisplayName().isBlank()
+                && candidate.equals(collisionKey(hive.getDisplayName()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String collisionKey(String name) {
+        return name.trim()
+            .replace('_', ' ')
+            .replaceAll("\\s+", " ")
+            .toLowerCase(Locale.ROOT);
     }
 
     public boolean canManageHive(ServerPlayer actor, HiveMind hive) {
@@ -169,8 +272,23 @@ public final class HiveManagementService {
         HivePrivacyMode privacyMode,
         String password
     ) {
-        String teamName = normalizeTeamName(rawName);
-        if (teamName == null) {
+        MinecraftServer server = this.ctx.server();
+        ServerScoreboard scoreboard = server.getScoreboard();
+        HiveMindData data = this.ctx.data();
+
+        String displayLabel;
+        String teamName;
+        if (rawName == null || rawName.trim().isEmpty()) {
+            displayLabel = generatePhoneticDisplayName(scoreboard, data, server);
+            teamName = normalizeTeamName(displayLabel);
+        } else {
+            displayLabel = rawName.trim().replaceAll("\\s+", " ");
+            teamName = normalizeTeamName(displayLabel);
+        }
+        String globalBase = HiveMindConfig.resolveDefaultHiveBaseName(server).toLowerCase(Locale.ROOT);
+        if (teamName == null
+            || teamName.toLowerCase(Locale.ROOT).equals(globalBase.replace(' ', '_'))
+            || displayLabel.toLowerCase(Locale.ROOT).equals(globalBase)) {
             sendError(player, "hivemind.gui.error.invalid_name");
             return;
         }
@@ -181,10 +299,8 @@ public final class HiveManagementService {
             return;
         }
 
-        MinecraftServer server = this.ctx.server();
-        ServerScoreboard scoreboard = server.getScoreboard();
         if (scoreboard.getPlayerTeam(teamName) != null) {
-            sendError(player, "hivemind.gui.error.name_taken", teamName);
+            sendError(player, "hivemind.gui.error.name_taken", displayLabel);
             return;
         }
 
@@ -192,7 +308,6 @@ public final class HiveManagementService {
         if (oldHiveId != null && !ensureCanDepart(player, oldHiveId)) {
             return;
         }
-        HiveMindData data = this.ctx.data();
         String newHiveId = HiveMindData.TEAM_HIVE_PREFIX + teamName;
 
         this.ctx.teamLifecycle().beginTeamMutation();
@@ -211,6 +326,7 @@ public final class HiveManagementService {
             HiveMind newHive = data.getOrCreate(newHiveId);
             newHive.markInitializedEmpty();
             newHive.setManaged(true);
+            newHive.setDisplayName(displayLabel);
             newHive.setLeader(player.getUUID(), player.getGameProfile().name());
             newHive.setPrivacyMode(mode);
             newHive.setPassword(mode == HivePrivacyMode.PASSWORD ? safePassword : "");
@@ -227,7 +343,7 @@ public final class HiveManagementService {
             this.ctx.teamLifecycle().endTeamMutation();
         }
 
-        sendInfo(player, "hivemind.gui.info.created", teamName);
+        sendInfo(player, "hivemind.gui.info.created", displayLabel);
         syncStateToAll();
     }
 
@@ -547,7 +663,8 @@ public final class HiveManagementService {
                 return teamHiveId;
             }
             if (WORLD_DISPLAY_NAME.equalsIgnoreCase(trimmed)
-                || HiveMindConfig.getDefaultHiveName().equalsIgnoreCase(trimmed)) {
+                || HiveMindConfig.resolveDefaultHiveBaseName(server).equalsIgnoreCase(trimmed)
+                || resolveDisplayName(HiveMindData.DEFAULT_HIVE_ID).equalsIgnoreCase(trimmed)) {
                 return HiveMindData.DEFAULT_HIVE_ID;
             }
             return null;
@@ -691,12 +808,32 @@ public final class HiveManagementService {
             syncStateToPlayer(actor);
             return;
         }
+        String nextDefaultHiveName = payload.changes(HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_NAME)
+            ? payload.defaultHiveName()
+            : HiveMindConfig.getDefaultHiveName();
+        if (payload.changes(HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_NAME)
+            && !isDefaultHiveNameAvailable(nextDefaultHiveName)) {
+            sendError(actor, "hivemind.gui.error.name_taken", payload.defaultHiveName());
+            syncStateToPlayer(actor);
+            return;
+        }
         if (!HiveMindConfig.applyWorldHiveConfig(
-            payload.visitorTutorialToasts(),
-            payload.defaultHiveName(),
-            payload.defaultHiveJoinMode(),
-            payload.defaultHiveMembers(),
-            payload.allowNoHive()
+            payload.changes(HiveMindUpdateWorldHiveConfigPayload.VISITOR_TUTORIAL_TOASTS)
+                ? payload.visitorTutorialToasts()
+                : HiveMindConfig.isVisitorTutorialToastsEnabled(),
+            nextDefaultHiveName,
+            payload.changes(HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_JOIN_MODE)
+                ? payload.defaultHiveJoinMode()
+                : HiveMindConfig.getDefaultHiveJoinMode(),
+            payload.changes(HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_MEMBERS)
+                ? payload.defaultHiveMembers()
+                : HiveMindConfig.getDefaultHiveMembers(),
+            payload.changes(HiveMindUpdateWorldHiveConfigPayload.ALLOW_NO_HIVE)
+                ? payload.allowNoHive()
+                : HiveMindConfig.isAllowNoHiveEnabled(),
+            payload.changes(HiveMindUpdateWorldHiveConfigPayload.SHOW_KOFI_BUTTON)
+                ? payload.showKofiButton()
+                : HiveMindConfig.isShowKofiButtonEnabled()
         )) {
             sendSaveFailure(actor);
         }
@@ -848,10 +985,11 @@ public final class HiveManagementService {
         boolean departureDeletesHive = inHive && isLastTeamMember(player, safeHiveId, scoreboard);
         boolean visitorTutorialToasts = HiveMindConfig.isVisitorTutorialToastsEnabled();
         boolean allowNoHive = HiveMindConfig.isAllowNoHiveEnabled();
+        boolean showKofiButton = HiveMindConfig.isShowKofiButtonEnabled();
         HiveSettings effectiveSettings = currentHive != null ? currentHive.effectiveSettings() : HiveMindConfig.toHiveSettings();
 
         List<HiveMindStateSyncPayload.MemberSummary> currentMembers = inHive
-            ? buildMemberList(safeHiveId, currentHive, currentLeaderUuid)
+            ? buildMemberList(this.ctx, safeHiveId, currentHive, currentLeaderUuid)
             : List.of();
         List<HiveMindStateSyncPayload.HiveSummary> hives = buildHiveList(snapshot, safeHiveId, isAdmin);
         List<HiveMindStateSyncPayload.InviteSummary> invites = buildInviteList(player.getUUID(), server, scoreboard, data, gameTime);
@@ -865,7 +1003,7 @@ public final class HiveManagementService {
 
         return new HiveMindStateSyncPayload(
             safeHiveId,
-            inHive ? displayName(safeHiveId) : "",
+            inHive ? resolveDisplayName(safeHiveId) : "",
             inHive,
             isWorldDefault,
             currentLeaderUuid,
@@ -880,6 +1018,7 @@ public final class HiveManagementService {
             departureDeletesHive,
             visitorTutorialToasts,
             allowNoHive,
+            showKofiButton,
             HiveMindConfig.getDefaultHiveName(),
             HiveMindConfig.getDefaultHiveJoinMode(),
             HiveMindConfig.getDefaultHiveMembers(),
@@ -899,13 +1038,14 @@ public final class HiveManagementService {
         return List.copyOf(list);
     }
 
-    private List<HiveMindStateSyncPayload.MemberSummary> buildMemberList(
+    private static List<HiveMindStateSyncPayload.MemberSummary> buildMemberList(
+        HiveMindContexts.TeamLifecycle ctx,
         String hiveId,
         @Nullable HiveMind hive,
         @Nullable UUID leaderUuid
     ) {
         Map<UUID, HiveMindStateSyncPayload.MemberSummary> map = new LinkedHashMap<>();
-        List<ServerPlayer> online = this.ctx.getOnlineMembers(hiveId);
+        List<ServerPlayer> online = ctx.getOnlineMembers(hiveId);
         for (ServerPlayer member : online) {
             UUID uuid = member.getUUID();
             map.put(uuid, new HiveMindStateSyncPayload.MemberSummary(
@@ -932,13 +1072,15 @@ public final class HiveManagementService {
         List<HiveMindStateSyncPayload.HiveSummary> list = new ArrayList<>(1 + snapshot.teamEntries().size());
         list.add(new HiveMindStateSyncPayload.HiveSummary(
             HiveMindData.DEFAULT_HIVE_ID,
-            displayName(HiveMindData.DEFAULT_HIVE_ID),
+            resolveDisplayName(HiveMindData.DEFAULT_HIVE_ID),
             HivePrivacyMode.OPEN,
             "",
             snapshot.worldOnlineCount(),
             snapshot.worldOnlineCount(),
             snapshot.worldCustomSettings(),
-            HiveMindData.DEFAULT_HIVE_ID.equals(currentHiveId)
+            HiveMindData.DEFAULT_HIVE_ID.equals(currentHiveId),
+            true,
+            snapshot.worldMembers()
         ));
 
         for (SyncSnapshot.TeamEntry entry : snapshot.teamEntries()) {
@@ -951,13 +1093,15 @@ public final class HiveManagementService {
             }
             list.add(new HiveMindStateSyncPayload.HiveSummary(
                 entry.hiveId(),
-                entry.teamName(),
+                entry.displayName(),
                 entry.privacyMode(),
                 entry.leaderName(),
                 entry.onlineCount(),
                 entry.totalCount(),
                 entry.customSettings(),
-                isCurrent
+                isCurrent,
+                entry.managed(),
+                entry.members()
             ));
         }
         return List.copyOf(list);
@@ -983,7 +1127,7 @@ public final class HiveManagementService {
             HiveMind hive = data.getIfPresent(invite.hiveId());
             invites.add(new HiveMindStateSyncPayload.InviteSummary(
                 invite.hiveId(),
-                displayName(invite.hiveId()),
+                displayName(invite.hiveId(), data, server),
                 hive != null ? hive.getLeaderName() : ""
             ));
         }
@@ -1065,19 +1209,22 @@ public final class HiveManagementService {
     private record SyncSnapshot(
         int worldOnlineCount,
         boolean worldCustomSettings,
+        List<HiveMindStateSyncPayload.MemberSummary> worldMembers,
         List<TeamEntry> teamEntries,
         List<OnlinePlayerEntry> onlinePlayers
     ) {
         private record TeamEntry(
             String hiveId,
             String teamName,
+            String displayName,
             HivePrivacyMode privacyMode,
             String leaderName,
             int onlineCount,
             int totalCount,
             boolean customSettings,
             boolean managed,
-            boolean fitsTextLimit
+            boolean fitsTextLimit,
+            List<HiveMindStateSyncPayload.MemberSummary> members
         ) {
         }
 
@@ -1091,6 +1238,9 @@ public final class HiveManagementService {
             HiveMind worldHive = data.getIfPresent(HiveMindData.DEFAULT_HIVE_ID);
             int worldOnline = ctx.getOnlineMembers(HiveMindData.DEFAULT_HIVE_ID).size();
             boolean worldCustom = worldHive != null && worldHive.isCustomSettings();
+            List<HiveMindStateSyncPayload.MemberSummary> worldMembers = buildMemberList(
+                ctx, HiveMindData.DEFAULT_HIVE_ID, worldHive, null
+            );
 
             List<TeamEntry> teams = new ArrayList<>();
             for (PlayerTeam team : scoreboard.getPlayerTeams()) {
@@ -1102,16 +1252,19 @@ public final class HiveManagementService {
                 int online = ctx.getOnlineMembers(hiveId).size();
                 int known = hive != null ? hive.getKnownMembers().size() : 0;
                 int total = Math.max(Math.max(online, known), team.getPlayers().size());
+                UUID leaderUuid = hive != null ? hive.getLeaderUuid() : null;
                 teams.add(new TeamEntry(
                     hiveId,
                     team.getName(),
+                    displayName(hiveId, data, server),
                     hive != null ? hive.getPrivacyMode() : HivePrivacyMode.OPEN,
                     hive != null ? hive.getLeaderName() : "",
                     online,
                     total,
                     hive != null && hive.isCustomSettings(),
                     hive != null && hive.isManaged(),
-                    HiveMindStateSyncPayload.fitsTextLimit(hiveId)
+                    HiveMindStateSyncPayload.fitsTextLimit(hiveId),
+                    buildMemberList(ctx, hiveId, hive, leaderUuid)
                 ));
             }
 
@@ -1127,11 +1280,11 @@ public final class HiveManagementService {
                     candidate.getUUID(),
                     candidate.getGameProfile().name(),
                     safeCandidateHiveId,
-                    displayName(safeCandidateHiveId)
+                    displayName(safeCandidateHiveId, data, server)
                 ));
             }
             players.sort(Comparator.comparing(OnlinePlayerEntry::name, String.CASE_INSENSITIVE_ORDER));
-            return new SyncSnapshot(worldOnline, worldCustom, List.copyOf(teams), List.copyOf(players));
+            return new SyncSnapshot(worldOnline, worldCustom, worldMembers, List.copyOf(teams), List.copyOf(players));
         }
     }
 
@@ -1279,10 +1432,21 @@ public final class HiveManagementService {
             if (onTeam) {
                 scoreboard.removePlayerFromTeam(targetName, team);
             }
+            hive.clearPlayerRemainders(targetUuid);
             hive.removeKnownMember(targetUuid);
             if (targetUuid.equals(hive.getLeaderUuid())) {
                 hive.setLeader(actor.getUUID(), actor.getGameProfile().name());
                 pruneInvalidInvitesForHive(hiveId, hive, currentGameTime());
+            }
+            if (HiveMindConfig.isAllowNoHiveEnabled()) {
+                if (onlineTarget != null) {
+                    this.ctx.teamLifecycle().wipeAndRespawnPlayerSolo(onlineTarget);
+                } else {
+                    data.addSoloPlayer(targetUuid);
+                    data.removePersonalState(targetUuid);
+                    data.markPendingSoloWipe(targetUuid);
+                    onPlayerHiveChanged(targetUuid);
+                }
             }
             data.setDirty();
         } finally {
@@ -1588,7 +1752,9 @@ public final class HiveManagementService {
                 actor.getUUID(),
                 actor.getGameProfile().name(),
                 nowTick,
-                nowTick + INVITE_TTL_TICKS
+                nowTick + INVITE_TTL_TICKS,
+                currentHiveId,
+                currentHiveId != null && isLastTeamMember(actor, currentHiveId, scoreboard)
             ));
 
         sendInfo(actor, "hivemind.gui.info.join_request_sent", displayName(targetHiveId));
@@ -1634,6 +1800,25 @@ public final class HiveManagementService {
             return;
         }
         String requesterHiveId = this.ctx.resolvePlayerHiveIdOrNull(requester);
+        if (!java.util.Objects.equals(requesterHiveId, request.originHiveId())) {
+            // The requester moved since asking; their consent covered leaving the old Hive only (BL-022.02).
+            clearJoinRequest(hiveId, requesterUuid);
+            sendError(actor, "hivemind.gui.error.join_request_expired");
+            syncStateToHive(hiveId);
+            syncStateToPlayer(requester);
+            return;
+        }
+        if (requesterHiveId != null
+            && !request.originDeletionAcknowledged()
+            && isLastTeamMember(requester, requesterHiveId, server.getScoreboard())) {
+            // Approving now would delete the requester's Hive (and its shared items) without them having agreed.
+            clearJoinRequest(hiveId, requesterUuid);
+            sendError(actor, "hivemind.gui.error.join_request_would_delete_hive", requester.getGameProfile().name());
+            sendError(requester, "hivemind.gui.error.join_request_rerequest", displayName(hiveId), displayName(requesterHiveId));
+            syncStateToHive(hiveId);
+            syncStateToPlayer(requester);
+            return;
+        }
         if (requesterHiveId != null && !ensureCanDepart(requester, requesterHiveId)) {
             clearJoinRequest(hiveId, requesterUuid);
             sendError(actor, "hivemind.gui.error.unmanaged_team_locked", displayName(requesterHiveId));

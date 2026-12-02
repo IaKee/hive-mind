@@ -7,6 +7,7 @@ import net.iakee.hivemind.config.HiveInvitePermission;
 import net.iakee.hivemind.config.HiveMindConfig;
 import net.iakee.hivemind.config.HiveSettings;
 import net.iakee.hivemind.network.HiveMindUpdateSettingsPayload;
+import net.iakee.hivemind.network.HiveMindUpdateWorldHiveConfigPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -58,6 +59,12 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     private String workingDefaultHiveMembers = "";
     private boolean workingAllowNoHive = false;
     private boolean worldHiveTextDirty = false;
+    private boolean defaultHiveNameDirty = false;
+    private boolean defaultHiveMembersDirty = false;
+    private String baselineDefaultHiveName = HiveMindConfig.DEFAULT_WORLD_HIVE_NAME;
+    private DefaultHiveJoinMode baselineDefaultHiveJoinMode = DefaultHiveJoinMode.EVERYONE;
+    private String baselineDefaultHiveMembers = "";
+    private boolean baselineAllowNoHive = false;
 
     private final Map<String, CycleButton<Boolean>> booleanButtons = new LinkedHashMap<>();
     private final Map<String, CycleButton<HiveMindConfig.MultiMemberScalingMode>> scalingModeButtons = new LinkedHashMap<>();
@@ -127,7 +134,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             return;
         }
         this.minecraft.execute(() -> {
-            if (!DevUiHotReload.isActiveScreen(this.minecraft, this)) {
+            if (this.minecraft.gui.screen() != this) {
                 return;
             }
             if (ClientHiveState.isSynced()) {
@@ -157,6 +164,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
     private void syncWidgetsFromServerState(HiveSettings syncedSettings, boolean syncedVisitorToasts) {
         HiveSettings clean = syncedSettings.sanitized();
         this.workingSettings = clean;
+        mergeWorldHiveBaselineFromServer();
 
         if (this.visitorToastsButton != null) {
             this.visitorToastsButton.setValue(syncedVisitorToasts);
@@ -165,23 +173,20 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.invitePermissionButton.setValue(clean.invitePermission());
         }
         if (this.defaultHiveJoinModeButton != null) {
-            this.workingDefaultHiveJoinMode = ClientHiveState.getDefaultHiveJoinMode();
             this.defaultHiveJoinModeButton.setValue(this.workingDefaultHiveJoinMode);
         }
         if (this.allowNoHiveButton != null) {
-            this.workingAllowNoHive = ClientHiveState.isAllowNoHive();
             this.allowNoHiveButton.setValue(this.workingAllowNoHive);
         }
-        if (!this.worldHiveTextDirty) {
-            this.workingDefaultHiveName = ClientHiveState.getDefaultHiveName();
-            this.workingDefaultHiveMembers = ClientHiveState.getDefaultHiveMembers();
-            if (this.defaultHiveNameBox != null && !this.defaultHiveNameBox.isFocused()) {
-                this.defaultHiveNameBox.setValue(this.workingDefaultHiveName);
-            }
-            if (this.defaultHiveMembersBox != null && !this.defaultHiveMembersBox.isFocused()) {
-                this.defaultHiveMembersBox.setValue(this.workingDefaultHiveMembers);
-            }
+        if (this.defaultHiveNameBox != null && !this.defaultHiveNameDirty) {
+            this.defaultHiveNameBox.setValue(this.workingDefaultHiveName);
+            this.defaultHiveNameDirty = false;
         }
+        if (this.defaultHiveMembersBox != null && !this.defaultHiveMembersDirty) {
+            this.defaultHiveMembersBox.setValue(this.workingDefaultHiveMembers);
+            this.defaultHiveMembersDirty = false;
+        }
+        this.worldHiveTextDirty = this.defaultHiveNameDirty || this.defaultHiveMembersDirty;
 
         syncBooleanButton(HiveMindConfig.KEY_SYNC_HOTBAR, clean.syncHotbar());
         updateMainHandButtonState(clean.syncHotbar());
@@ -282,6 +287,12 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.workingAllowNoHive = HiveMindConfig.isAllowNoHive();
         }
         this.worldHiveTextDirty = false;
+        this.defaultHiveNameDirty = false;
+        this.defaultHiveMembersDirty = false;
+        this.baselineDefaultHiveName = this.workingDefaultHiveName;
+        this.baselineDefaultHiveJoinMode = this.workingDefaultHiveJoinMode;
+        this.baselineDefaultHiveMembers = this.workingDefaultHiveMembers;
+        this.baselineAllowNoHive = this.workingAllowNoHive;
         this.lastKnownCanEdit = this.canEditSharingRules;
         this.lastKnownCanEditWorldHive = canEditGlobalToasts();
     }
@@ -419,6 +430,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.defaultHiveNameBox.setValue(this.workingDefaultHiveName);
             this.defaultHiveNameBox.setResponder(val -> {
                 this.workingDefaultHiveName = val;
+                this.defaultHiveNameDirty = true;
                 this.worldHiveTextDirty = true;
             });
             this.list.addBig(this.defaultHiveNameBox);
@@ -456,6 +468,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.defaultHiveMembersBox.setValue(this.workingDefaultHiveMembers);
             this.defaultHiveMembersBox.setResponder(val -> {
                 this.workingDefaultHiveMembers = val;
+                this.defaultHiveMembersDirty = true;
                 this.worldHiveTextDirty = true;
             });
             this.list.addBig(this.defaultHiveMembersBox);
@@ -816,7 +829,7 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
                 showSaveFailure();
             }
         }
-        if (DevUiHotReload.isActiveScreen(this.minecraft, this)) {
+        if (this.minecraft != null && this.minecraft.gui.screen() == this) {
             this.rebuildWidgets();
         }
     }
@@ -948,7 +961,6 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
         String cleanMembers = HiveMindConfig.sanitizeDefaultHiveMembers(members);
         this.workingDefaultHiveName = cleanName;
         this.workingDefaultHiveMembers = cleanMembers;
-        this.worldHiveTextDirty = false;
         if (this.defaultHiveNameBox != null && !cleanName.equals(this.defaultHiveNameBox.getValue())) {
             this.defaultHiveNameBox.setValue(cleanName);
         }
@@ -956,11 +968,14 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.defaultHiveMembersBox.setValue(cleanMembers);
         }
         if (ClientHiveState.isInWorld(this.minecraft) && ClientHiveState.isSynced()) {
+            int changedFields = worldHiveChangedFields();
             ClientHiveActions.updateWorldHiveConfig(
+                changedFields,
                 cleanName,
                 this.workingDefaultHiveJoinMode,
                 cleanMembers,
-                this.workingAllowNoHive
+                this.workingAllowNoHive,
+                ClientHiveState.isShowKofiButton()
             );
             return;
         }
@@ -974,7 +989,58 @@ public class HiveMindSettingsScreen extends OptionsSubScreen {
             this.workingAllowNoHive
         )) {
             showSaveFailure();
+        } else {
+            this.baselineDefaultHiveName = cleanName;
+            this.baselineDefaultHiveJoinMode = this.workingDefaultHiveJoinMode;
+            this.baselineDefaultHiveMembers = cleanMembers;
+            this.baselineAllowNoHive = this.workingAllowNoHive;
+            this.defaultHiveNameDirty = false;
+            this.defaultHiveMembersDirty = false;
+            this.worldHiveTextDirty = false;
         }
+    }
+
+    private void mergeWorldHiveBaselineFromServer() {
+        String serverName = ClientHiveState.getDefaultHiveName();
+        DefaultHiveJoinMode serverJoinMode = ClientHiveState.getDefaultHiveJoinMode();
+        String serverMembers = ClientHiveState.getDefaultHiveMembers();
+        boolean serverAllowNoHive = ClientHiveState.isAllowNoHive();
+        if (!this.defaultHiveNameDirty) {
+            this.workingDefaultHiveName = serverName;
+        }
+        if (this.workingDefaultHiveJoinMode == this.baselineDefaultHiveJoinMode) {
+            this.workingDefaultHiveJoinMode = serverJoinMode;
+        }
+        if (!this.defaultHiveMembersDirty) {
+            this.workingDefaultHiveMembers = serverMembers;
+        }
+        if (this.workingAllowNoHive == this.baselineAllowNoHive) {
+            this.workingAllowNoHive = serverAllowNoHive;
+        }
+        this.baselineDefaultHiveName = serverName;
+        this.baselineDefaultHiveJoinMode = serverJoinMode;
+        this.baselineDefaultHiveMembers = serverMembers;
+        this.baselineAllowNoHive = serverAllowNoHive;
+        this.defaultHiveNameDirty = !this.workingDefaultHiveName.equals(serverName);
+        this.defaultHiveMembersDirty = !this.workingDefaultHiveMembers.equals(serverMembers);
+        this.worldHiveTextDirty = this.defaultHiveNameDirty || this.defaultHiveMembersDirty;
+    }
+
+    private int worldHiveChangedFields() {
+        int fields = 0;
+        if (!this.workingDefaultHiveName.equals(this.baselineDefaultHiveName)) {
+            fields |= HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_NAME;
+        }
+        if (this.workingDefaultHiveJoinMode != this.baselineDefaultHiveJoinMode) {
+            fields |= HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_JOIN_MODE;
+        }
+        if (!this.workingDefaultHiveMembers.equals(this.baselineDefaultHiveMembers)) {
+            fields |= HiveMindUpdateWorldHiveConfigPayload.DEFAULT_HIVE_MEMBERS;
+        }
+        if (this.workingAllowNoHive != this.baselineAllowNoHive) {
+            fields |= HiveMindUpdateWorldHiveConfigPayload.ALLOW_NO_HIVE;
+        }
+        return fields;
     }
 
     private static Component buildConfigureSlotsLabel(HiveSettings settings) {
