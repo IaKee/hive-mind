@@ -19,12 +19,16 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
+      - name: setup gradle
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: validate translations
         run: node scripts/validate-translations.mjs
       - name: build
-        run: ./gradlew build
+        run: |
+          ./gradlew help || (sleep 5 && ./gradlew help)
+          ./gradlew build
       - name: capture build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -44,9 +48,24 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
+      - name: setup gradle
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - name: install software rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb \
+            libgl1-mesa-dri \
+            libglx-mesa0 \
+            libvulkan1 \
+            mesa-vulkan-drivers
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: run client game tests
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run --auto-servernum ./gradlew runClientGameTest
+          __GLX_VENDOR_LIBRARY_NAME: mesa
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+        run: |
+          ./gradlew help || (sleep 5 && ./gradlew help)
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24 +extension GLX" ./gradlew runClientGameTest
