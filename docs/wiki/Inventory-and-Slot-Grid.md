@@ -6,9 +6,11 @@ Hive Mind lets each Hive decide **which parts of the inventory are shared** and 
 
 ## Visual Slot Grid Editor
 
-Open the **Inventory Slots** screen from **Hive Settings** (or via `/hivemind settings [hive <id>] slots ui`) to toggle any of the **36 main + hotbar slots** (`0–35`) visually:
+Open the **Inventory Sharing Grid** from **Settings → Inventory & XP → Inventory Slot Grid...** (or via `/hivemind settings [hive <id>] slots ui`) to toggle any of the **36 main + hotbar slots** (`0–35`), armor slots, and hands visually:
 
-![Inventory Slot Grid Screen](assets/screenshots/menu-07-slots.png)
+| All Slots Shared (Default) | Custom Selection (`Hotbar` Preset / Unsaved Drop Warning) |
+| :---: | :---: |
+| ![Inventory Slot Grid — All Shared](assets/screenshots/menu-07-slots.png) | ![Inventory Slot Grid — Custom Hotbar Preset](assets/screenshots/menu-07b-slots-custom.png) |
 
 * **Slots `0–8`:** Hotbar
 * **Slots `9–35`:** Main inventory (3 rows of 9)

@@ -1,10 +1,38 @@
 # Configuration Reference
 
-Global server defaults live in **`config/hivemind.properties`** (with automatic `.bak` recovery on startup if the main file is corrupted). Each Hive also holds its own `HiveSettings` overrides editable in-game via the **Hive Mind Hub** (`H`) or `/hivemind settings hive <id>`.
+Global server defaults live in **`config/hivemind.properties`** (with automatic `.bak` recovery on startup if the main file is corrupted). Each Hive also holds its own `HiveSettings` overrides editable in-game via the **Hive Mind Hub** (`H` → **Settings**) or `/hivemind settings hive <id>`.
 
-![Hive Mind Settings Hub](assets/screenshots/01-settings-1280x720-top.png)
+Inside **Settings**, parameters are organized into **4 category sub-tabs**:
 
-> **Singleplayer vs. Dedicated Server:** Changing settings from the main menu's **Options → Hive Mind...** edits your local defaults for Singleplayer/LAN worlds you host. On a dedicated server, configure via `config/hivemind.properties` (plus `/hivemind settings reload`), `/hivemind settings`, or the in-game Hive Settings screen as an operator/Leader.
+### 1. General & Access
+Controls onboarding toasts, the Ko-fi link, invite permissions, and global `default` Hive auto-join behavior:
+
+| General & Onboarding | Default World Hive |
+| :---: | :---: |
+| ![Settings — General & Onboarding](assets/screenshots/settings-01-general-access.png) | ![Settings — Default World Hive](assets/screenshots/settings-01b-general-access-bottom.png) |
+
+### 2. Inventory & XP
+Controls Hunger/XP weights, Effects/Advancements sync, the visual Inventory Slot Grid, Shared Storage, hotbar/hands, and armor slots:
+
+| Progression & Equipment | Armor & Slot Rules |
+| :---: | :---: |
+| ![Settings — Progression & Equipment](assets/screenshots/settings-02-inventory-xp.png) | ![Settings — Armor & Slot Rules](assets/screenshots/settings-02b-inventory-xp-bottom.png) |
+
+### 3. Combat & Death
+Controls knockback, friendly pets, `1x`/`nx` multi-member hazard scaling, Creative death exclusions, loot drops, and Communism mode:
+
+| Combat & Hazards | Death Rules |
+| :---: | :---: |
+| ![Settings — Combat & Hazards](assets/screenshots/settings-03-combat-death.png) | ![Settings — Death Rules](assets/screenshots/settings-03b-combat-death-bottom.png) |
+
+### 4. World & Affinity
+Controls Ender Pearls, portals, underwater muffle, mob/cave sound sharing, and the Affinity slider with its live heart-damage preview:
+
+| Teleport & Audio | Cave Sounds & Affinity |
+| :---: | :---: |
+| ![Settings — Teleport & Audio](assets/screenshots/settings-04-world-affinity.png) | ![Settings — Cave Sounds & Affinity](assets/screenshots/settings-04b-world-affinity-bottom.png) |
+
+> **Singleplayer vs. Dedicated Server:** Changing settings from the main menu's **Options → Hive Mind...** edits your local defaults for Singleplayer/LAN worlds you host. On a dedicated server, configure via `config/hivemind.properties` (plus `/hivemind settings reload`), `/hivemind settings`, or the in-game **Settings** tab as an operator/Leader.
 
 ---
 

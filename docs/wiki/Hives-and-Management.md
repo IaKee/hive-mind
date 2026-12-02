@@ -4,7 +4,13 @@ A single world or server can run **0 to N independent Hive groups** at the same 
 
 Open the Hive Mind Hub at any time by pressing **`H`** (rebindable in **Controls**) or via **Options → Hive Mind...**.
 
-![Hive Mind Hub — Hives Tab](assets/screenshots/menu-01-hives.png)
+| Options Screen Entry Point | Hive Mind Hub — Hives Tab |
+| :---: | :---: |
+| ![Options Screen — Hive Mind Button](assets/screenshots/menu-00-options-button.png) | ![Hive Mind Hub — Hives Tab](assets/screenshots/menu-01-hives.png) |
+
+Selecting any Hive in the list opens its details and available actions in the right-hand inspector (for example, **Enter Password** or **Request Join** for a password-protected Hive):
+
+![Hives Tab — Password-Protected Hive Selected](assets/screenshots/menu-01b-hives-password-selected.png)
 
 ---
 
@@ -22,11 +28,13 @@ Open the Hive Mind Hub at any time by pressing **`H`** (rebindable in **Controls
 ### 2. Custom Hives (GUI-Managed)
 Players can create and browse custom Hives from the in-game menu (`H`):
 
-![Create Hive Screen](assets/screenshots/menu-03-create.png)
+| Open Hive Creation | Password-Protected Creation |
+| :---: | :---: |
+| ![Create Hive — Open Mode](assets/screenshots/menu-03-create.png) | ![Create Hive — Password Mode](assets/screenshots/menu-03b-create-password.png) |
 
 Each custom Hive uses one of three privacy modes:
 * **Open:** anyone can join immediately.
-* **Password:** requires entering the Hive password (masked input with cooldown rate-limiting against repeated failed attempts).
+* **Password:** requires entering the Hive password (masked input with a show/hide toggle and cooldown rate-limiting against repeated failed attempts).
 * **Invite Only:** players can only join via an invitation or after their join request is approved.
 
 ![Password Entry Screen](assets/screenshots/menu-06-password.png)
@@ -48,15 +56,19 @@ You can still create separate Hive groups using vanilla Minecraft scoreboard tea
 
 ## Active Group, Leadership & Invites
 
-Inside **My Hive**, members can see online/offline teammates, pending invitations, and management actions.
+Inside **My Hive**, members can see online/offline teammates, pending invitations, and management actions. Scrolling down reveals incoming join requests (**Accept** / **Decline**) and per-member leader controls (**Leader** transfer / **Kick**).
 
-![My Hive — Active Group Screen](assets/screenshots/menu-02-my-hive.png)
+| My Hive — Overview & Actions | My Hive — Join Requests & Member Controls |
+| :---: | :---: |
+| ![My Hive — Active Group Screen](assets/screenshots/menu-02-my-hive.png) | ![My Hive — Requests and Kick/Transfer](assets/screenshots/menu-02b-my-hive-requests.png) |
 
 * **Persistent Leadership:** Every custom Hive tracks a Leader, retained even while that player is offline.
 * **Leader Actions:** Transfer leadership, kick members, change privacy mode or password, approve/reject join requests, or disband the Hive. Destructive actions (leave, leave as last member, kick, transfer leadership, disband) ask for confirmation.
 * **Sharing Rule Authority:** Only the **active Hive Leader** or a **Server Host/OP** can view and edit a Hive's sharing rules. Regular members only see the Hive manager and the optional Ko-fi link.
 
-![Manage Hive Screen](assets/screenshots/menu-04-manage.png)
+| Manage Privacy & Password | Disband Confirmation Prompt |
+| :---: | :---: |
+| ![Manage Hive Screen](assets/screenshots/menu-04-manage.png) | ![Confirm Disband Dialog](assets/screenshots/menu-04b-confirm-disband.png) |
 
 * **Invitations & Requests:** Invitations expire automatically and have send rate limits. Who can invite or approve requests is controlled per Hive via `invitePermission`:
   * `leader_only` *(default)*

@@ -39,22 +39,45 @@ else
 fi
 
 UI_SHOTS=(
-  "01-settings-1280x720-top.png"
+  "menu-00-options-button.png"
   "menu-01-hives.png"
+  "menu-01b-hives-password-selected.png"
   "menu-02-my-hive.png"
+  "menu-02b-my-hive-requests.png"
   "menu-03-create.png"
+  "menu-03b-create-password.png"
   "menu-04-manage.png"
+  "menu-04b-confirm-disband.png"
   "menu-05-invite.png"
   "menu-06-password.png"
   "menu-07-slots.png"
+  "menu-07b-slots-custom.png"
+  "settings-01-general-access.png"
+  "settings-02-inventory-xp.png"
+  "settings-03-combat-death.png"
+  "settings-04-world-affinity.png"
+  "hud-02-tab-overlay.png"
+  "hud-03-vitals-feed.png"
+  "effects-01-inventory-partial.png"
+  "effects-02-translucency-multiplayer.png"
   "chat-01-join-variants.png"
   "chat-02-hover-tooltip.png"
   "toast-02-link-members.png"
   "toast-04-affinity-partial.png"
 )
 
+OPTIONAL_UI_SHOTS=(
+  "settings-01b-general-access-bottom.png"
+  "settings-02b-inventory-xp-bottom.png"
+  "settings-03b-combat-death-bottom.png"
+  "settings-04b-world-affinity-bottom.png"
+)
+
 HUD_SHOTS=(
   "hud-gui2-batch1.png"
+  "hud-gui2-batch2.png"
+  "hud-gui2-batch3.png"
+  "hud-gui2-batch4.png"
 )
 
 for file in "${UI_SHOTS[@]}"; do
@@ -63,6 +86,14 @@ for file in "${UI_SHOTS[@]}"; do
     exit 1
   fi
   cp -f "$UI_STAGING/$file" "$OUTPUT_DIR/$file"
+done
+
+for file in "${OPTIONAL_UI_SHOTS[@]}"; do
+  if [[ -f "$UI_STAGING/$file" ]]; then
+    cp -f "$UI_STAGING/$file" "$OUTPUT_DIR/$file"
+  else
+    rm -f "$OUTPUT_DIR/$file"
+  fi
 done
 
 for file in "${HUD_SHOTS[@]}"; do

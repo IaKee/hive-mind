@@ -6,10 +6,24 @@ Hive Mind includes visual indicators, synchronized audio cues, join summaries, a
 
 ## HUD Feed & `TAB` Overlay
 
-* **HUD Feed:** Displays shared damage, food/hunger, and underwater air events at a glance across supported GUI scales.
-* **`TAB` List Indicators:** Shows Hive bond indicators next to connected players in the `TAB` overlay.
+* **HUD Feed:** Displays shared damage (left), food/hunger gains (right), and underwater air drain (right) across Hive teammates, including half-heart precision and `xN` overflow indicators for heavy hits (>10 hearts).
+* **`TAB` List Indicators:** Shows a colored Hive group bar on the left and active bond percentages (`hunger%`, `effects%`, `damage%`, or a golden honeycomb `100%` badge at full canonical settings) next to each connected player.
 
-![HUD Damage Feed Icons](assets/screenshots/hud-gui2-batch1.png)
+| Live Multi-Player HUD Vitals Feed (Damage, Food & Air) | Multi-Player `TAB` Overlay Bond Indicators |
+| :---: | :---: |
+| ![Live Multi-Player HUD Vitals Feed](assets/screenshots/hud-03-vitals-feed.png) | ![Multi-Player TAB Overlay Bond Indicators](assets/screenshots/hud-02-tab-overlay.png) |
+
+### All 19 Damage Icon Categories
+
+Every damage type maps to a dedicated HUD icon:
+
+| Melee · Projectile · Trident · Mace · Fire | Lava · Drown · Fall · Explosion · Freeze |
+| :---: | :---: |
+| ![Melee, Projectile, Trident, Mace, Fire](assets/screenshots/hud-gui2-batch1.png) | ![Lava, Drown, Fall, Explosion, Freeze](assets/screenshots/hud-gui2-batch2.png) |
+
+| Starve · Wither · Magic · Lightning · Thorns | Crush · Sonic · Void · Generic |
+| :---: | :---: |
+| ![Starve, Wither, Magic, Lightning, Thorns](assets/screenshots/hud-gui2-batch3.png) | ![Crush, Sonic, Void, Generic](assets/screenshots/hud-gui2-batch4.png) |
 
 ---
 

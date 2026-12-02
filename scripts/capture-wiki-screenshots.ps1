@@ -26,22 +26,45 @@ if (Test-Path $BannerSource) {
 }
 
 $UiShots = @(
-    "01-settings-1280x720-top.png",
+    "menu-00-options-button.png",
     "menu-01-hives.png",
+    "menu-01b-hives-password-selected.png",
     "menu-02-my-hive.png",
+    "menu-02b-my-hive-requests.png",
     "menu-03-create.png",
+    "menu-03b-create-password.png",
     "menu-04-manage.png",
+    "menu-04b-confirm-disband.png",
     "menu-05-invite.png",
     "menu-06-password.png",
     "menu-07-slots.png",
+    "menu-07b-slots-custom.png",
+    "settings-01-general-access.png",
+    "settings-02-inventory-xp.png",
+    "settings-03-combat-death.png",
+    "settings-04-world-affinity.png",
+    "hud-02-tab-overlay.png",
+    "hud-03-vitals-feed.png",
+    "effects-01-inventory-partial.png",
+    "effects-02-translucency-multiplayer.png",
     "chat-01-join-variants.png",
     "chat-02-hover-tooltip.png",
     "toast-02-link-members.png",
     "toast-04-affinity-partial.png"
 )
 
+$OptionalUiShots = @(
+    "settings-01b-general-access-bottom.png",
+    "settings-02b-inventory-xp-bottom.png",
+    "settings-03b-combat-death-bottom.png",
+    "settings-04b-world-affinity-bottom.png"
+)
+
 $HudShots = @(
-    "hud-gui2-batch1.png"
+    "hud-gui2-batch1.png",
+    "hud-gui2-batch2.png",
+    "hud-gui2-batch3.png",
+    "hud-gui2-batch4.png"
 )
 
 $env:HIVEMIND_UI_SCREENSHOTS_DIR = $UiStaging
@@ -49,7 +72,7 @@ $env:HIVEMIND_HUD_SCREENSHOTS_DIR = $HudStaging
 
 try {
     Push-Location $RepoRoot
-    Write-Host "Capturing Wiki screenshots (UI, menus, chat, toasts, and HUD) via runClientGameTest..."
+    Write-Host "Capturing Wiki screenshots (UI, menus, settings tabs, chat, toasts, TAB, and HUD) via runClientGameTest..."
     & "$RepoRoot\gradlew.bat" --no-parallel runClientGameTest
     if ($LASTEXITCODE -ne 0) {
         throw "runClientGameTest failed with exit code $LASTEXITCODE"
@@ -61,6 +84,16 @@ try {
             throw "Expected UI screenshot not generated: $src"
         }
         Copy-Item -Force -Path $src -Destination (Join-Path $ResolvedOut $file)
+    }
+
+    foreach ($file in $OptionalUiShots) {
+        $src = Join-Path $UiStaging $file
+        $dst = Join-Path $ResolvedOut $file
+        if (Test-Path $src) {
+            Copy-Item -Force -Path $src -Destination $dst
+        } elseif (Test-Path $dst) {
+            Remove-Item -Force -Path $dst
+        }
     }
 
     foreach ($file in $HudShots) {
