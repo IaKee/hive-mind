@@ -4,186 +4,172 @@
 
 # Hive Mind
 
-> **Estado: candidato beta pré-publicação (`0.1.0-beta`).** O projeto possui testes unitários, GameTests de servidor, Client GameTests e validação automática de idiomas. A publicação manual pelo titular ainda depende da matriz de cliente/multiplayer, screenshots finais e demais pendências de lançamento. Consulte [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
+> **Version: `0.1.0-beta`.** Open beta snapshot for Minecraft `26.3`, including unit tests, server GameTests, Client GameTests, and automated translation validation.
 
-> **Nota visual:** o ícone e a arte de capa do mod são **meramente ilustrativos** do funcionamento compartilhado entre jogadores dentro do jogo.
+> **Visual note:** the mod icon and cover artwork are **illustrative only** of shared in-game player mechanics.
 
-Hive Mind (anteriormente *One Inventory, Many Regrets*) é um mod Fabric para Minecraft que transforma jogadores do mesmo **hive group** em uma mente coletiva. Um mesmo mundo ou servidor pode manter de **0 a N hive groups** funcionando simultaneamente sem conflito entre eles, e cada pessoa participa de **exatamente um hive group por vez** (por design). Por padrão, jogadores sem equipe entram no hive `default`; equipes do placar (`/team`) criam hive groups separados. Inventário e vários estados de progressão são compartilhados dentro de cada hive, enquanto afinidade e opções de servidor controlam quanto dos efeitos, dano e recursos circula pelos membros do hive.
+Hive Mind (formerly *One Inventory, Many Regrets*) is a Fabric mod for Minecraft that turns players in the same **hive group** into a collective mind. A single world or server can run **0 to N hive groups** simultaneously without conflict, and each player belongs to **exactly one hive group at a time** (by design). By default, players without a custom team join the `default` hive; scoreboard teams (`/team`) create separate hive groups. Inventory and several progression states are shared within each hive, while affinity and server options control how much of effects, damage, and resources flows across hive members.
 
-Este repositório ainda não representa uma versão final estável publicada em uma loja de mods. A versão `0.1.0-beta` nos metadados de build sinaliza o estágio de **beta aberto** (pré-lançamento), enquanto pendências de publicação, testes manuais e matriz de compatibilidade ainda estão sendo concluídos.
+## Implemented Features
 
-## Recursos implementados
+- automatic grouping by vanilla scoreboard teams, with a default group (`world` / `default`) for players without a custom team;
+- visual Hive management inspired by Simple Voice Chat (press `H` or open it from settings): creation and browsing with `Open`, `Password` (with masking and rate-limit cooldown against repeated attempts), and `Invite Only` modes, expiring invitations with send rate limits, confirmation prompts on destructive actions (leave, leave as last member, kick, transfer leadership, and disband), and persistent leadership (retained even while offline);
+- per-Hive authority and server team protection: only the active Hive Leader or a Server Host/OP can view and edit sharing rules; players placed on admin-assigned `/team` teams (unmanaged) cannot leave, create, join, or accept invitations through the GUI (only a Host/OP can move them), and unmanaged teams remain hidden in the list for non-admins;
+- shared inventory, equipment, Ender Chest, hunger, experience, recipes, advancements, enchantment seed, and respawn point per Hive;
+- shared health, absorption, status effects, environmental damage, and collective death at full affinity;
+- configurable affinity, hunger, and experience scaling;
+- options to sync or separate the hotbar, main hand (selected item only, requiring `syncHotbar` enabled and without propagating *in-use* states such as drawing a bow), offhand (`syncOffHand`, disabled by default), and each armor slot;
+- configurable sharing for knockback, Ender Pearls, portals, underwater muffling, and mob/cave sounds;
+- friendly tamed pets between members of the same group;
+- custom localized death messages with server-sent localized fallbacks;
+- TAB overlay panel with bond indicators and a voluntary [Ko-fi](https://ko-fi.com/iakee) support button in the options screen and Hive menus;
+- join chat summary with long-list truncation (including full-list tooltip) and sequential welcome tutorial toasts (`visitorTutorialToasts`) for new visitors;
+- commands for status, listing, cleanup, and managing global or per-Hive settings (`/hivemind settings hive <id>`).
 
-- agrupamento automático por equipes vanilla do placar, com um grupo padrão (`world` / `default`) para jogadores sem equipe personalizada;
-- gerenciamento visual de Hives inspirado no Simple Voice Chat (tecla `H` ou botão nas configurações): criação/listagem com modos `Aberta`, `Com Senha` (com mascaramento e cooldown contra tentativas repetidas) e `Só Convite`, convites com expiração e limite de envio, confirmações em ações destrutivas (sair, sair como último membro, expulsar, transferir liderança e dissolver) e liderança persistente (mantendo o líder mesmo offline);
-- autoridade por Hive e proteção de equipes do servidor: apenas o Líder da Hive ativa ou o Host/OP do servidor vê e edita as regras de compartilhamento; jogadores em equipes `/team` atribuídas por admin (não gerenciadas) não podem sair, criar, entrar nem aceitar convites pela GUI (apenas Host/OP os move), e equipes não gerenciadas ficam ocultas na lista para não-admins;
-- inventário, equipamentos, Ender Chest, fome, experiência, receitas, avanços, semente de encantamento e ponto de renascimento compartilhados por Hive;
-- saúde, absorção, efeitos, dano ambiental e morte coletiva em afinidade total;
-- escalonamento configurável de afinidade, fome e experiência;
-- opções para sincronizar ou separar hotbar, mão principal (apenas o item selecionado, exigindo `syncHotbar` ativo e sem propagar estados *in-use* como puxar arco), mão secundária (`syncOffHand`, desabilitada por padrão) e cada slot de armadura;
-- compartilhamento configurável de knockback, pérolas do End, portais, abafamento subaquático e sons de criaturas;
-- animais domesticados amigáveis entre integrantes do mesmo grupo;
-- mensagens de morte próprias e fallback localizado enviado pelo servidor;
-- painel no TAB com indicadores de vínculo e botão de apoio voluntário via [Ko-fi](https://ko-fi.com/iakee) na tela de opções e nos menus de Hive;
-- resumo de entrada no chat com truncamento de lista longa (com tooltip da lista completa) e cartões tutoriais de boas-vindas (`visitorTutorialToasts`) para novos visitantes;
-- comandos de status, listagem e administração das configurações globais ou por Hive (`/hivemind settings hive <id>`).
+The automated test suite covers inventory, combat, status effects, hunger, experience, progression, death, teleportation, audio, persistence, and configuration scenarios.
 
-A suíte automatizada cobre cenários de inventário, combate, efeitos, fome, experiência, progressão, morte, teleporte, sons, persistência e configurações. Isso não substitui testes manuais de cliente, multiplayer real ou compatibilidade com outros mods.
+## Requirements and Compatibility
 
-## Screenshots
-
-> **PLACEHOLDER — tela de configurações:** capturar a tela completa com as seções de afinidade, slots, combate e áudio.
-
-> **PLACEHOLDER — HUD/TAB:** capturar o painel TAB com o indicador de grupo e as porcentagens de vínculo.
-
-> **PLACEHOLDER — gameplay:** mostrar dois ou mais jogadores compartilhando inventário ou sofrendo um evento coletivo.
-
-Não publique estes placeholders como imagens finais da página da loja.
-
-## Requisitos e compatibilidade
-
-| Componente | Estado verificado neste checkout |
+| Component | Verified version |
 | --- | --- |
 | Minecraft | `26.3` |
-| Fabric Loader | `0.20.1` ou superior, conforme o manifesto |
-| Fabric API | build testado com `0.166.2+26.3` |
+| Fabric Loader | `0.20.1` or newer, as declared in the mod manifest |
+| Fabric API | tested against `0.166.2+26.3` |
 | Java | JDK/JRE `25` |
-| Ambiente | código comum e cliente; instalação nos dois lados é a opção recomendada |
+| Environment | common and client code; installing on both sides is recommended |
 
-O build foi validado isoladamente com Java 25, Minecraft 26.3, Fabric Loader 0.20.1 e Fabric API 0.166.2+26.3. A conexão de clientes sem o mod possui proteções no código (payloads condicionais e texto de fallback), mas **a compatibilidade com cliente vanilla ainda não foi validada manualmente** e não deve ser anunciada como suporte confirmado.
+The build is verified with Java 25, Minecraft 26.3, Fabric Loader 0.20.1, and Fabric API 0.166.2+26.3. Clients without Hive Mind or with an incompatible protocol version are disconnected during the handshake with an explanatory message.
 
-Não há matriz de compatibilidade com outros mods. A implementação usa muitos Mixins em inventário, entidades, combate, progressão e interface; conflitos são possíveis.
+No mod compatibility matrix is provided. The implementation uses extensive Mixins across inventory, entities, combat, progression, and UI, so conflicts with other mods are possible.
 
-## Instalação
+## Installation
 
-1. Faça backup do mundo e dos inventários dos jogadores. O mod altera estado persistente compartilhado e regras de morte.
-2. Instale Fabric Loader compatível com Minecraft 26.3.
-3. Coloque Fabric API compatível na pasta `mods`.
-4. Coloque `hivemind-0.1.0-beta.jar` na pasta `mods`. Não use o arquivo `-sources.jar`.
-5. Inicie o jogo/servidor e confira o log por falhas de Mixin ou configuração.
+1. Back up your world and player data. The mod alters shared persistent state and death rules.
+2. Install a Fabric Loader version compatible with Minecraft 26.3.
+3. Place a compatible Fabric API JAR in the `mods` folder.
+4. Place `hivemind-0.1.0-beta.jar` in the `mods` folder. Do not install the `-sources.jar` file.
+5. Start the game or server and check the log for any Mixin or configuration errors.
 
-Até que os bloqueios de publicação sejam resolvidos, gere o JAR localmente em vez de redistribuir um artefato deste checkout.
+## Usage
 
-## Uso
-
-Jogadores sem equipe vanilla entram no hive `default`. Para separar hive groups (0 a N simultâneos no mesmo mundo/servidor, 1 hive por jogador), use as equipes do placar, por exemplo:
+Players without a vanilla scoreboard team join the `default` hive. To separate hive groups (0 to N simultaneous groups in the same world/server, 1 hive per player), use scoreboard teams, for example:
 
 ```mcfunction
 /team add red
 /team join red PlayerName
 ```
 
-Mover um jogador entre equipes muda o hive ativo e pode substituir/sincronizar seu estado. Teste primeiro em uma cópia do mundo.
+Moving a player between teams changes their active hive and may replace or synchronize their state. Test on a world copy first.
 
-Comandos disponíveis (restritos ao host de Singleplayer/LAN, operadores de servidor dedicado ou console/RCON):
+Available commands (restricted to the Singleplayer/LAN host, dedicated server operators, or console/RCON):
 
 ```text
 /hivemind status
 /hivemind list
 /hivemind settings
-/hivemind settings <opção> <valor>
+/hivemind settings <option> <value>
 /hivemind settings hive <id>
-/hivemind settings hive <id> <opção> <valor>
+/hivemind settings hive <id> <option> <value>
 /hivemind settings hive <id> inherit
 /hivemind settings reload
-/hivemind cleanup dry-run [dias]
-/hivemind cleanup confirm [dias]
+/hivemind cleanup dry-run [days]
+/hivemind cleanup confirm [days]
 ```
 
-Todos os subcomandos (`/hivemind status`, `list`, `settings` e `cleanup`) são restritos ao host de Singleplayer/LAN, jogadores com OP em servidor dedicado ou console/RCON; visitantes em LAN (mesmo com cheats habilitados) e integrantes sem OP não têm acesso aos comandos nem recebem o cartão tutorial de comandos ao entrar. `/hivemind settings hive <id>` aceita `default`, `<nomeDaEquipe>` ou `"team:<nomeDaEquipe>"` para auditar ou ajustar regras de uma Hive específica (e `inherit` remove a personalização para voltar a herdar o config global). A grade também pode ser alterada por `/hivemind settings [hive <id>] slots ...`. `cleanup dry-run` lista Hives de equipes removidas/órfãs, Hives vazias inativas e estados pessoais obsoletos elegíveis sem modificar o save; `cleanup confirm` força um save e cria primeiro `backups/hivemind-cleanup-<timestamp>.zip`, abortando o expurgo se o backup falhar.
+All subcommands (`/hivemind status`, `list`, `settings`, and `cleanup`) are restricted to the Singleplayer/LAN host, dedicated server operators, or console/RCON; LAN guests (even with cheats enabled) and non-OP members cannot run commands and do not receive the command tutorial toast on join. `/hivemind settings hive <id>` accepts `default`, `<teamName>`, or `"team:<teamName>"` to inspect or override rules for a specific Hive (and `inherit` removes overrides to restore global defaults). The inventory slot grid can also be edited via `/hivemind settings [hive <id>] slots ...`. `cleanup dry-run` lists orphaned team Hives, inactive empty Hives, and stale personal states without modifying the save; `cleanup confirm` forces a save and first creates `backups/hivemind-cleanup-<timestamp>.zip`, aborting the purge if the backup fails.
 
-## Configuração e Gerenciamento de Hives
+## Configuration and Hive Management
 
-O arquivo padrão do servidor fica em `config/hivemind.properties`. No mundo/servidor, pressione **`H`** (configurável em Controles) ou abra **Opções → Hive Mind** para acessar o gerenciamento de Hives:
+The default server configuration file is stored at `config/hivemind.properties`. In a world or server, press **`H`** (rebindable under Controls) or open **Options → Hive Mind...** to manage Hives:
 
-- **Hive global (`default`):** Hive compartilhada padrão, nomeada a partir do mundo quando `defaultHiveName` fica vazio. `defaultHiveJoinMode` controla somente logins novos (`everyone`, `selected` ou `nobody`); mudar para `nobody`/`selected` não retira membros já anexados.
-- **Hives personalizadas (gerenciadas pela GUI):** jogadores podem criar uma Hive (`Aberta`, `Com Senha` ou `Só Convite`), entrar diretamente, enviar pedido de entrada ou aceitar convites. Por padrão, só o Líder aprova pedidos e envia convites (`invitePermission=leader_only`), embora cada Hive possa optar por `any_member` ou `admin_only`. O Líder pode transferir liderança, expulsar membros, alterar privacidade/senha ou dissolver a Hive.
-- **Modo solo:** quando `allowNoHive=true`, sair para solo apaga inventário pessoal, slots pessoais, Ender Chest, XP e spawn de cama antes do respawn. Um jogador solo colocado em `/team` por admin e depois removido volta para a Hive global mesmo se o modo padrão for `nobody`.
-- **Equipes `/team` atribuídas por admin (não gerenciadas):** equipes criadas externamente via `/team` não são gerenciadas pela GUI. Quem está em uma equipe não gerenciada **não** pode sair, criar Hive, entrar em outra Hive nem aceitar convites pela interface (o botão de sair fica bloqueado; apenas o Host/OP move esse jogador), e equipes não gerenciadas ficam ocultas na lista para não-admins.
-- **Autoridade de regras de compartilhamento:** cada Hive possui sua própria configuração (`HiveSettings`). Jogadores que **não** são Líder da Hive nem Host/OP não veem nem alteram as regras de compartilhamento (veem apenas o gerenciador de Hives e apoio Ko-fi). Host/OP (incluindo console/RCON) também pode auditar e ajustar regras do `world` e de qualquer Hive customizada via `/hivemind settings` e `/hivemind settings hive <id>`.
+- **Global Hive (`default`):** the default shared Hive, named after the world when `defaultHiveName` is blank. `defaultHiveJoinMode` controls new logins only (`everyone`, `selected`, or `nobody`); switching to `nobody` or `selected` does not remove already-attached members.
+- **Custom Hives (GUI-managed):** players can create a Hive (`Open`, `Password`, or `Invite Only`), join directly, send a join request, or accept invitations. By default, only the Leader approves requests and sends invitations (`invitePermission=leader_only`), though each Hive can choose `any_member` or `admin_only`. The Leader can transfer leadership, kick members, change privacy/password settings, or disband the Hive.
+- **Solo mode:** when `allowNoHive=true`, leaving to solo mode wipes personal inventory, personal slots, Ender Chest, XP, and bed spawn before respawning. A solo player placed into a `/team` by an admin and later removed returns to the global Hive even if the default join mode is `nobody`.
+- **Admin-assigned `/team` teams (unmanaged):** teams created externally via `/team` are not managed through the GUI. Players on an unmanaged team **cannot** leave, create a Hive, join another Hive, or accept invitations through the UI (the leave button is locked; only a Host/OP can move them), and unmanaged teams are hidden in the list for non-admins.
+- **Sharing rule authority:** each Hive holds its own configuration (`HiveSettings`). Players who are **neither** the Hive Leader nor a Host/OP cannot view or edit sharing rules (they only see the Hive manager and Ko-fi support). Hosts/OPs (including console/RCON) can also inspect and adjust rules for `world` and any custom Hive via `/hivemind settings` and `/hivemind settings hive <id>`.
 
-<https://ko-fi.com/iakee> — link de apoio voluntário disponível também nos menus in-game e metadados (`Mod Menu`).
+<https://ko-fi.com/iakee> — voluntary support link also available in the in-game menus and mod metadata (`Mod Menu`).
 
-| Chave | Padrão | Função resumida |
+| Key | Default | Summary |
 | --- | ---: | --- |
-| `affinity` | `100` | intensidade do vínculo, de 0 a 100% |
-| `visitorTutorialToasts` | `true` | exibe 4 cartões tutoriais de boas-vindas ao entrar no mundo/servidor |
-| `defaultHiveName` | vazio | nome base da Hive global; vazio usa o nome do mundo |
-| `defaultHiveJoinMode` | `everyone` | adesão de novos logins à Hive global (`everyone`, `selected`, `nobody`) |
-| `defaultHiveMembers` | vazio | nomes/UUIDs autorizados quando o modo é `selected` |
-| `allowNoHive` | `true` | permite sair para o modo solo destrutivo |
-| `invitePermission` | `leader_only` | quem convida/aprova (`leader_only`, `any_member`, `admin_only`) |
-| `hungerWeight` | `1.0` | peso da fome compartilhada |
-| `xpWeight` | `1.0` | peso da experiência compartilhada |
-| `sharedKnockback` | `true` | compartilha knockback |
-| `sharedEnderPearl` | `true` | compartilha teleporte por pérola |
-| `sharedPortals` | `true` | compartilha portais |
-| `underwaterMuffle` | `true` | sincroniza o abafamento subaquático |
-| `sharedMobSounds` | `true` | replica sons de criaturas para o grupo |
-| `sharedMobSoundFilter` | `all` | filtra canais propagados (`all`, `hostile`, `neutral`, `none`) |
-| `sharedMobSoundVolume` | `100` | escala de volume (`0`–`100%`) dos sons replicados antes da Afinidade |
-| `friendlyPets` | `true` | evita hostilidade entre pets aliados |
-| `excludeCreativeFromDeath` | `true` | exclui criativos da cascata de morte |
-| `wipeCreativeInventoryOnDeath` | `true` | controla limpeza de inventário criativo na morte coletiva |
-| `randomDeathLoot` | `true` | sorteia entre os mortos o local dos drops da morte coletiva |
-| `lavaDamageMode` | `1x` | controla dano de lava com múltiplos membros (`1x` cap ou `nx` multiplicativo) |
-| `underwaterBreathMode` | `1x` | controla gasto de fôlego subaquático com múltiplos membros (`1x` cap ou `nx` multiplicativo) |
-| `dotDamageMode` | `1x` | controla danos contínuos (fogo, poison, wither, congelamento, cacto, bagas, bafo do dragão) entre múltiplos membros (`1x` cap ou `nx` multiplicativo) |
-| `comunism` | `false` | ativa a regra coletiva de fome; a cópia humorística ainda depende de `humorousDeathMessages` |
-| `humorousDeathMessages` | `false` | setting somente de arquivo; libera as mensagens `death.hivemind.comunism.*` (não aparece em GUI/comandos) |
-| `syncEffects` | `true` | sincroniza efeitos de status com duração entre os membros do grupo |
-| `syncHotbar` | `true` | sincroniza os 9 slots da hotbar, independente de onde o cursor de cada membro aponta |
-| `syncedInventorySlots` | `0-35` | máscara/lista dos slots compartilhados (`all`, `none`, `hotbar`, `main` ou faixas como `0-8,12`) |
-| `syncMainHand` | `false` | requer todos os 9 slots `0-8` compartilhados; sincroniza a seleção, sem propagar estados *in-use* |
-| `syncOffHand` | `false` | sincroniza a mão secundária |
-| `syncHelmet` | `true` | sincroniza capacete |
-| `syncChestplate` | `true` | sincroniza peitoral |
-| `syncLeggings` | `true` | sincroniza calças |
-| `syncBoots` | `true` | sincroniza botas |
-| `sharedStorage` | `false` | abre baús, barris, Ender Chest, Shulker Box, funis e ejetores remotamente para todo o hive com sync anti-duplicação |
+| `affinity` | `100` | bond strength, from 0 to 100% |
+| `visitorTutorialToasts` | `true` | shows 4 welcome tutorial toasts upon joining a world/server |
+| `defaultHiveName` | blank | base name of the global Hive; blank uses the world name |
+| `defaultHiveJoinMode` | `everyone` | auto-join mode for new logins into the global Hive (`everyone`, `selected`, `nobody`) |
+| `defaultHiveMembers` | blank | allowed player names/UUIDs when mode is `selected` |
+| `allowNoHive` | `true` | allows leaving all Hives into destructive solo mode |
+| `invitePermission` | `leader_only` | who can invite/approve (`leader_only`, `any_member`, `admin_only`) |
+| `hungerWeight` | `1.0` | shared hunger exhaustion multiplier |
+| `xpWeight` | `1.0` | shared experience gain multiplier |
+| `sharedKnockback` | `true` | shares knockback across the Hive |
+| `sharedEnderPearl` | `true` | shares Ender Pearl teleportation |
+| `sharedPortals` | `true` | shares Nether and End portal travel |
+| `underwaterMuffle` | `true` | syncs underwater muffled audio effect |
+| `sharedMobSounds` | `true` | replicates mob sounds to the group |
+| `sharedMobSoundFilter` | `all` | filters propagated channels (`all`, `hostile`, `neutral`, `none`) |
+| `sharedMobSoundVolume` | `100` | volume scale (`0`–`100%`) for replicated sounds before Affinity |
+| `friendlyPets` | `true` | prevents hostility from allied tamed pets |
+| `excludeCreativeFromDeath` | `true` | excludes Creative mode players from cascade death |
+| `wipeCreativeInventoryOnDeath` | `true` | controls Creative inventory wipe on collective death |
+| `randomDeathLoot` | `true` | chooses a random death location among dead Hive members for dropped loot |
+| `lavaDamageMode` | `1x` | controls multi-member lava damage (`1x` cap or `nx` multiplicative) |
+| `underwaterBreathMode` | `1x` | controls multi-member underwater air drain (`1x` cap or `nx` multiplicative) |
+| `dotDamageMode` | `1x` | controls continuous DoT damage (fire, poison, wither, freezing, cactus, berries, dragon breath) across members (`1x` cap or `nx` multiplicative) |
+| `comunism` | `false` | enables the collective starvation rule; the humorous copy also requires `humorousDeathMessages` |
+| `humorousDeathMessages` | `false` | file-only setting; unlocks `death.hivemind.comunism.*` messages (not shown in GUI/commands) |
+| `syncEffects` | `true` | syncs status effects with duration across Hive members |
+| `syncHotbar` | `true` | syncs all 9 hotbar slots regardless of each member's selected slot |
+| `syncedInventorySlots` | `0-35` | shared slot mask/list (`all`, `none`, `hotbar`, `main`, or ranges like `0-8,12`) |
+| `syncMainHand` | `false` | requires all 9 slots `0-8` shared; syncs selected slot without propagating *in-use* states |
+| `syncOffHand` | `false` | syncs the offhand slot |
+| `syncHelmet` | `true` | syncs the helmet slot |
+| `syncChestplate` | `true` | syncs the chestplate slot |
+| `syncLeggings` | `true` | syncs the leggings slot |
+| `syncBoots` | `true` | syncs the boots slot |
+| `sharedStorage` | `false` | opens chests, barrels, Ender Chests, Shulker Boxes, hoppers, and dispensers remotely for the whole Hive with anti-duplication sync |
 
-> **Observação sobre slots em runtime:** itens pessoais nunca ficam ocultos quando um slot passa a ser compartilhado: eles são dropados aos pés do jogador, imediatamente ou no próximo login se ele estiver offline. Ao liberar slots compartilhados, o item compartilhado atual também é dropado antes de restaurar o armazenamento individual. `syncMainHand` só fica efetivo com os 9 slots da hotbar compartilhados; desligá-lo não dropa itens, pois altera apenas o cursor selecionado.
+> **Note on runtime slot changes:** personal items are never hidden when a slot becomes shared—they are dropped at the player's feet immediately, or on next login if offline. When unsharing slots, the currently shared item is also dropped before restoring personal storage. `syncMainHand` only takes effect when all 9 hotbar slots are shared; disabling it does not drop items, since it only affects the selected cursor slot.
 
-### Efeitos replicados em afinidade parcial (`0% < affinity < 100%`)
+### Replicated Effects at Partial Affinity (`0% < affinity < 100%`)
 
-Quando a afinidade está entre `1%` e `99%`, efeitos puramente numéricos/periódicos (como Velocidade, Força, Veneno, Absorção e Vida Extra) escalam por duração ou valor numérico, enquanto efeitos mecânicos/binários vanilla são transmitidos aos colegas usando efeitos replicados dedicados do próprio mod com duração integral e intensidade proporcional à afinidade:
+When affinity is between `1%` and `99%`, purely numeric or periodic effects (such as Speed, Strength, Poison, Absorption, and Health Boost) scale by duration or numeric magnitude, while mechanical/binary vanilla effects are transmitted to teammates using dedicated mod-replicated effects with full duration and intensity proportional to affinity:
 
-| Efeito original | Efeito replicado (`hivemind:*`) | Comportamento parcial |
+| Original effect | Replicated effect (`hivemind:*`) | Partial behavior |
 | --- | --- | --- |
-| Invisibilidade | `translucency` (Translucidez) | reduz o raio de detecção de mobs e aplica semitransparência visual proporcionalmente à afinidade |
-| Visão Noturna | `twilight_vision` (Visão Crepuscular) | clareia parcialmente a iluminação e névoa proporcionalmente à afinidade |
-| Respiração Aquática | `aquatic_respiration` (Respiração Aquática Parcial) | preserva o fôlego com chance igual à afinidade a cada tick |
-| Queda Lenta | `cushioned_fall` (Queda Amortecida) | interpola a gravidade de queda e reduz dano de queda pela afinidade |
-| Brilho | `faint_glow` (Brilho Tênue) | pulsa o contorno brilhante em cadência proporcional à afinidade |
-| Resistência ao Fogo | `ember_ward` (Proteção Térmica) | reduz dano de fogo/lava e expande visibilidade na lava pela afinidade |
-| Levitação | `partial_levitation` (Flutuação Parcial) | aplica empuxo vertical parcial e reduz dano de queda pela afinidade |
-| Graça do Golfinho | `fluid_grace` (Graça Fluida) | acelera o nado proporcionalmente à afinidade |
-| Poder do Conduto | `conduit_echo` (Eco do Conduto) | combina preservação de ar, visão subaquática e mineração parcial |
-| Fôlego de Náutilo | `nautilus_echo` (Fôlego de Náutilo Parcial) | preserva o ar submerso com chance igual à afinidade |
+| Invisibility | `translucency` (Translucency) | reduces mob detection range and applies visual semitransparency proportional to affinity |
+| Night Vision | `twilight_vision` (Twilight Vision) | partially brightens lighting and fog proportional to affinity |
+| Water Breathing | `aquatic_respiration` (Aquatic Respiration) | preserves air with a per-tick probability equal to affinity |
+| Slow Falling | `cushioned_fall` (Cushioned Fall) | interpolates fall gravity and reduces fall damage by affinity |
+| Glowing | `faint_glow` (Faint Glow) | pulses the glowing outline at a cadence proportional to affinity |
+| Fire Resistance | `ember_ward` (Ember Ward) | reduces fire/lava damage and expands visibility in lava by affinity |
+| Levitation | `partial_levitation` (Buoyant Drift) | applies partial vertical lift and reduces fall damage by affinity |
+| Dolphin's Grace | `fluid_grace` (Fluid Grace) | increases swim speed proportional to affinity |
+| Conduit Power | `conduit_echo` (Conduit Echo) | combines air preservation, underwater vision, and partial mining speed |
+| Breath of the Nautilus | `nautilus_echo` (Nautilus Echo) | preserves submerged air with a probability equal to affinity |
 
-Para efeitos numéricos/de atributo (`Speed`, `Slowness`, `Haste`, `Mining Fatigue`, `Strength`, `Weakness`, `Jump Boost`, `Resistance`, `Luck`, `Unluck`), o mod aplica interpolação **grosso + fino (5:1)**: cada nível vanilla equivale a **5 níveis** da contraparte fracionária (`fast_walking`, `heavy_step`, `nimble_hands`, `weary_hands`, `might_surge`, `feeble_grip`, `spring_step`, `warding_aura`, `minor_fortune`, `minor_jinx`). Por exemplo, `Speed II` a `60%` de afinidade gera `Speed I` (ajuste grosso) + `Fast Walking I` (ajuste fino, total `+24%`); a cada `5` níveis finos acumulados ocorre a promoção automática para `1` nível completo do efeito original. Abaixo de `1` unidade fina, o nível fino I acumula duração escalada.
+For numeric/attribute effects (`Speed`, `Slowness`, `Haste`, `Mining Fatigue`, `Strength`, `Weakness`, `Jump Boost`, `Resistance`, `Luck`, `Unluck`), the mod applies **coarse + fine (5:1)** interpolation: each vanilla level equals **5 levels** of its fractional counterpart (`fast_walking`, `heavy_step`, `nimble_hands`, `weary_hands`, `might_surge`, `feeble_grip`, `spring_step`, `warding_aura`, `minor_fortune`, `minor_jinx`). For example, `Speed II` at `60%` affinity yields `Speed I` (coarse) + `Fast Walking I` (fine, `+24%` total); every `5` accumulated fine levels promote automatically into `1` full level of the original effect. Below `1` fine unit, fine level I accumulates scaled duration.
 
-Efeitos de outros mods ou não mapeados utilizam fallback determinístico de escala de duração (`duração × afinidade`) com acumulador de resto fracionário e amplificador preservado. Ao alterar a afinidade para `100%` ou `0%`, desativar `syncEffects` ou sair do grupo, os efeitos replicados próprios do mod são removidos. Ao desligar `syncEffects`, buffs vanilla já ativos não são apagados à força: expiram naturalmente.
+Unmapped effects or effects from other mods use a deterministic duration-scaling fallback (`duration × affinity`) with a fractional remainder accumulator and preserved amplifier. Setting affinity to `100%` or `0%`, disabling `syncEffects`, or leaving the group clears the mod's own replicated effects. Turning off `syncEffects` does not forcibly strip already-active vanilla buffs; they expire naturally.
 
-## Build e testes para contribuidores
+## Building and Testing for Contributors
 
-Pré-requisitos: Git e JDK 25. Confirme que o Gradle está usando Java 25; ter apenas uma toolchain configurada não basta, pois a versão atual do Fabric Loom já exige que o próprio Gradle rode em Java 25.
+Prerequisites: Git and JDK 25. Make sure Gradle itself runs on Java 25; configuring only a toolchain is not enough because the current Fabric Loom version requires Gradle to run on Java 25.
 
-No Windows:
+On Windows:
 
 ```powershell
-$env:JAVA_HOME = 'C:\caminho\para\jdk-25'
+$env:JAVA_HOME = 'C:\path\to\jdk-25'
 ./gradlew.bat build
 ```
 
-Linux/macOS:
+On Linux/macOS:
 
 ```bash
-export JAVA_HOME=/caminho/para/jdk-25
+export JAVA_HOME=/path/to/jdk-25
 ./gradlew build
 ```
 
-O task `build` executa os testes unitários e os GameTests de servidor configurados. O Client GameTest possui task própria porque abre o cliente gráfico:
+The `build` task runs the configured unit tests and server GameTests. The Client GameTest has its own task because it launches the graphical client:
 
 ```text
 node scripts/validate-translations.mjs --strict-all
@@ -192,98 +178,70 @@ node scripts/validate-translations.mjs --strict-all
 ./gradlew runClientGameTest
 ```
 
-No Linux, o CI executa o último comando com `xvfb-run` e renderização por software. O teste de cliente abre `HiveMindSettingsScreen` em 640×360, verifica título narrável, acoplamento dos controles (`syncHotbar`/`MainHand`, `excludeCreative`/`wipeCreative`, `sharedMobSounds`/filtro/volume, `sharedCaveSounds`, `syncAdvancements`, `visitorTutorialToasts`), largura dos rótulos, rolagem, rodapé, `InBedChatScreen` e defaults seguros de estado do cliente; capturas visuais de UI/chat/toasts e HUD podem ser geradas sob demanda via `scripts/capture-ui-screenshots.ps1` ou variáveis `HIVEMIND_UI_SCREENSHOTS_DIR` / `HIVEMIND_HUD_SCREENSHOTS_DIR`. Ele complementa os testes unitários e não substitui o roteiro manual de tela, HUD, TAB, áudio e multiplayer em [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).
+On Linux, CI runs the last command under `xvfb-run` with software rendering. The client test opens `HiveMindSettingsScreen` at 640×360, verifies narratable titles, control coupling (`syncHotbar`/`MainHand`, `excludeCreative`/`wipeCreative`, `sharedMobSounds`/filter/volume, `sharedCaveSounds`, `syncAdvancements`, `visitorTutorialToasts`), label widths, scrolling, footer layout, `InBedChatScreen`, and safe client state defaults; UI/chat/toast and HUD screenshots can also be captured on demand via `scripts/capture-ui-screenshots.ps1` or `HIVEMIND_UI_SCREENSHOTS_DIR` / `HIVEMIND_HUD_SCREENSHOTS_DIR`.
 
-Artefatos esperados:
+Expected build artifacts:
 
 ```text
-build/libs/hivemind-0.1.0-beta.jar
-build/libs/hivemind-0.1.0-beta-sources.jar
+build/libs/hivemind-0.1.0-beta.ja
+build/libs/hivemind-0.1.0-beta-sources.ja
 ```
 
-## Solução de problemas
+## Troubleshooting
 
 ### “Dependency requires at least JVM runtime version 25”
 
-O Gradle foi iniciado com Java 21 ou anterior. Aponte `JAVA_HOME` para um JDK 25 e repita o build.
+Gradle was started with Java 21 or earlier. Point `JAVA_HOME` to a JDK 25 installation and run the build again.
 
-### Falha de Mixin ao iniciar
+### Mixin failure on startup
 
-Confirme exatamente as versões da tabela acima e teste sem outros mods além de Fabric API. Depois reintroduza os demais mods um a um para identificar o conflito.
+Verify the exact dependency versions listed in the compatibility table above and test with only Fabric API installed. Then re-enable other mods one by one to isolate any conflict.
 
-### Configuração não muda em servidor dedicado
+### Settings do not change on a dedicated serve
 
-Alterações feitas na tela de opções a partir do menu principal aplicam-se apenas aos padrões locais de mundos Singleplayer/LAN que você hospedar. Para alterar um servidor dedicado, use `/hivemind settings` (ou `/hivemind settings hive <id>`) como operador/console/RCON, ou edite `config/hivemind.properties` e execute `/hivemind settings reload`. Jogadores sem OP não têm acesso aos comandos nem às regras de `world`.
+Changes made in the options screen from the main menu only apply to local defaults for Singleplayer/LAN worlds you host. To configure a dedicated server, run `/hivemind settings` (or `/hivemind settings hive <id>`) as an operator or via console/RCON, or edit `config/hivemind.properties` and run `/hivemind settings reload`. Non-OP players do not have access to commands or `world` rules.
 
-Se a carga inicial de `hivemind.properties` detectar conteúdo corrompido e existir um `.bak` válido, o mod recupera o último backup e restaura o arquivo principal. Um reload inválido durante a execução preserva a configuração ativa.
+If initial loading of `hivemind.properties` detects corrupted contents and a valid `.bak` file exists, the mod recovers the latest backup and restores the main file. An invalid reload at runtime keeps the active configuration intact.
 
-### Cliente desconectado ao entrar
+### Client disconnected on join
 
-Hive Mind exige o mod nos dois lados. O handshake de protocolo desconecta clientes vanilla, clientes sem Hive Mind e versões com protocolo incompatível antes do login completo, exibindo o motivo e as versões esperada/recebida quando disponíveis.
+Hive Mind is required on both client and server. The protocol handshake disconnects vanilla clients, clients without Hive Mind, and incompatible protocol versions before full login completes, displaying the reason and expected/received versions when available.
 
-### Itens mudaram ou foram dropados após desligar `sync*` ou trocar de equipe
+### Items changed or dropped after toggling `sync*` or switching teams
 
-Ao desativar `syncHotbar`, `syncOffHand` ou slots de armadura em runtime, o mod dropa no chão os itens atualmente compartilhados daqueles slots antes de reativar o armazenamento individual por jogador. Desativar apenas `syncMainHand` (enquanto `syncHotbar` continua ativo) não dropa itens, pois os 9 slots da hotbar permanecem compartilhados — cada membro apenas volta a apontar o cursor da hotbar de forma independente. Ao trocar de equipe (`/team`), o inventário compartilhado anterior permanece no hive de origem e o jogador passa a usar o estado do hive de destino (e qualquer munição reservada em *draw* é devolvida ao hive anterior).
+Disabling `syncHotbar`, `syncOffHand`, or armor slots at runtime drops currently shared items from those slots on the ground before re-enabling per-player storage. Disabling only `syncMainHand` (while `syncHotbar` remains on) does not drop items because all 9 hotbar slots stay shared—each member simply regains independent hotbar cursor selection. When switching `/team` teams, the previous shared inventory remains with the source hive and the player switches to the target hive's state (and any ammunition reserved mid-*draw* is returned to the previous hive).
 
-### Texto em inglês em outro idioma
+### English text appearing in another language
 
-Releases incluem `en_us` e `pt_br` como idiomas oficialmente suportados e também empacotam 143 rascunhos experimentais não revisados. Esses rascunhos podem conter terminologia antiga ou fallback em inglês; a política e o processo de contribuição estão em [TRANSLATIONS.md](TRANSLATIONS.md).
+Releases include `en_us` and `pt_br` as officially supported languages alongside 143 unreviewed experimental draft translations. Those drafts may contain outdated terminology or English fallback strings; see [TRANSLATIONS.md](TRANSLATIONS.md) for policy and contribution details.
 
-## Limitações conhecidas
+## Known Limitations
 
-- cada jogador participa de apenas um hive group por vez (por design, via vínculo único de equipe no placar ou `default`), enquanto um mundo/servidor suporta de 0 a N hive groups simultâneos;
-- a cobertura automatizada de cliente valida UI, HUD, TAB, áudio subaquático e um par remoto dedicado; percepção em hardware real, dois clientes gráficos simultâneos e variações visuais finais ainda exigem validação manual;
-- clientes vanilla e combinações com outros mods ainda não foram validados;
-- os 143 rascunhos de idioma experimentais são distribuídos com o mesmo esquema de `431` chaves, mas continuam não revisados e podem exibir fallback em inglês ou terminologia pré-rename;
-- hive groups e inventários pessoais persistidos não são expurgados automaticamente (o expurgo é manual via `/hivemind cleanup dry-run|confirm`);
-- ainda faltam screenshots finais; publicação e páginas de loja são etapas manuais do titular, com notas candidatas em `CHANGELOG.md`.
+- each player belongs to only one hive group at a time (by design, via single scoreboard team or `default` binding), while a world or server supports 0 to N simultaneous hive groups;
+- no compatibility matrix with other mods is guaranteed due to extensive Mixin usage;
+- the 143 experimental language drafts share the translation key schema, remain unreviewed, and may display English fallbacks or pre-rename terminology;
+- persisted hive groups and personal inventories are not purged automatically (cleanup is manual via `/hivemind cleanup dry-run|confirm`).
 
-## Roadmap resumido
+## Contributing
 
-1. Executar a matriz manual de cliente, áudio e multiplayer real ([docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md)) e validar o handshake com cliente vanilla; a matriz com outros mods foi dispensada na v1.
-2. Obter revisão humana antes de promover qualquer idioma experimental.
-3. Produzir screenshots finais e testar a instalação limpa antes da publicação manual; lockfile, verificação SHA-256, wrapper e Actions do CI já estão fixados.
+Before submitting a change:
 
-## Contribuição
+1. open an issue or clearly describe the problem and scenario;
+2. keep changes focused and preserve save compatibility;
+3. run `./gradlew build` with Java 25;
+4. include GameTests for server behavior and Client GameTests for automatable visual flows;
+5. update affected documentation and translations and run `node scripts/validate-translations.mjs`.
 
-Antes de enviar uma alteração:
+Source repository: <https://github.com/IaKee/hive-mind>
 
-1. abra uma issue ou descreva claramente o problema e o cenário;
-2. mantenha mudanças focadas e preserve compatibilidade de saves;
-3. execute `./gradlew build` com Java 25;
-4. inclua GameTests para comportamento de servidor e Client GameTests para fluxos visuais automatizáveis;
-5. atualize documentação e traduções afetadas e rode `node scripts/validate-translations.mjs`.
+## Credits
 
-Código-fonte: <https://github.com/IaKee/hive-mind>
+- mod authorship and repository history: Giordano Souza (`iakee`);
+- Fabric Loader, Fabric API, Fabric Loom, Gradle, and Minecraft belong to their respective projects and owners;
+- additional translations are credited only after review and confirmed provenance; see [TRANSLATIONS.md](TRANSLATIONS.md).
 
-## Créditos
+## License
 
-- autoria do mod e histórico do repositório: Giordano Souza (`iakee`);
-- Fabric Loader, Fabric API, Fabric Loom, Gradle e Minecraft pertencem aos respectivos projetos e titulares;
-- traduções adicionais só devem ser creditadas após revisão e procedência confirmada; consulte [TRANSLATIONS.md](TRANSLATIONS.md).
+Project-owned code and original content are licensed under the [MIT License](LICENSE), copyright 2025–2026 Giordano Souza (`iakee`). The Fabric manifest is aligned to `MIT`.
 
-## Licença
-
-O código e o conteúdo original de titularidade do projeto estão disponíveis sob a [MIT License](LICENSE), copyright 2025–2026 Giordano Souza (`iakee`). O manifesto Fabric foi alinhado para `MIT`.
-
-Essa declaração não relicencia componentes de terceiros. Os scripts e o wrapper Gradle mantêm os avisos Apache-2.0 presentes nos próprios arquivos. As 143 traduções experimentais são empacotadas como rascunhos não revisados, sem alegação de tradução humana. O inventário de exceções está em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), também incluído no artefato.
-
-## Checklist de publicação
-
-- [x] Build reproduzido localmente com Java 25.
-- [x] 95 GameTests de servidor, 68 testes JUnit (23 classes) e Client GameTests (UI/escalas/teclado/narração, HUD/TAB/áudio subaquático ao vivo e multiplayer dedicado com par remoto) aprovados.
-- [x] README de pré-publicação criado e atualizado.
-- [x] `LICENSE` e `fabric.mod.json` alinhados para MIT no conteúdo próprio.
-- [x] URL do código-fonte verificada.
-- [x] Empacotar os 143 rascunhos experimentais junto de `en_us`/`pt_br`; validar os 145 JSONs, 431 chaves e placeholders no CI.
-- [x] Registrar escopo da MIT e avisos de terceiros.
-- [x] Adicionar testes unitários e Client GameTest em CI/Xvfb.
-- [x] Assets gráficos próprios/editados manualmente confirmados sem atribuição pendente a terceiros (ícone meramente ilustrativo).
-- [ ] Executar e registrar o roteiro manual de cliente/multiplayer real.
-- [ ] Validar o handshake com cliente sem mod; matriz com outros mods dispensada na v1 e incompatibilidades serão registradas conforme relatos.
-- [x] Corrigir ou remover a homepage sem DNS (substituída pelo repositório no GitHub em `fabric.mod.json`).
-- [ ] Criar screenshots finais para a página da loja.
-- [x] Criar changelog, notas de versão e política de suporte.
-- [x] Fixar dependências de build reproduzíveis e revisar supply chain (`gradle.lockfile`, verification metadata SHA-256, checksum do wrapper e Actions por commit SHA).
-- [ ] Testar instalação limpa do JAR já gerado e inspecionado (`hivemind-0.1.0-beta.jar`).
-- [ ] Etapa manual do titular: publicar somente após revisão deste checklist.
+This license does not relicense third-party components. Scripts and the Gradle wrapper retain the Apache-2.0 notices present in those files. The 143 experimental translations are packaged as unreviewed drafts without a claim of human translation. The exception inventory is documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also bundled in the build artifact.
