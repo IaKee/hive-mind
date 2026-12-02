@@ -71,6 +71,7 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           SDL_VIDEO_FORCE_EGL: '1'
+          ALSOFT_DRIVERS: 'null'
           __GLX_VENDOR_LIBRARY_NAME: mesa
           __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
