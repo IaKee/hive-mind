@@ -58,8 +58,15 @@ public final class HiveMindNetworking {
                     false,
                     null
                 ).disconnectReason();
-                HiveMindMod.LOGGER.warn("Disconnecting client without Hive Mind handshake support: {}", reason);
-                handler.disconnect(Component.literal(reason != null ? reason : "This server requires Hive Mind."));
+                String finalReason = reason != null ? reason : "This server requires Hive Mind.";
+                // Queue a blocking task and disconnect on the server thread to avoid closing the channel from Netty IO.
+                ((FabricServerConfigurationPacketListenerImpl) handler).addTask(new HiveMindUnsupportedClientTask());
+                server.execute(() -> {
+                    if (handler.isAcceptingMessages()) {
+                        HiveMindMod.LOGGER.warn("Disconnecting client without Hive Mind handshake support: {}", finalReason);
+                        handler.disconnect(Component.literal(finalReason));
+                    }
+                });
                 return;
             }
             PENDING_HANDSHAKES.add(handler);
@@ -372,6 +379,20 @@ public final class HiveMindNetworking {
         @Override
         public Type type() {
             return HiveMindHandshakePayload.TASK_TYPE;
+        }
+    }
+
+    private static final class HiveMindUnsupportedClientTask implements ConfigurationTask {
+        private static final Type TYPE = new Type("hivemind:unsupported_client");
+
+        @Override
+        public void start(Consumer<Packet<?>> sender) {
+            // Intentionally stays incomplete until the server thread disconnects the client.
+        }
+
+        @Override
+        public Type type() {
+            return TYPE;
         }
     }
 }
