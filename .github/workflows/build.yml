@@ -27,8 +27,8 @@ jobs:
         run: node scripts/validate-translations.mjs
       - name: build
         run: |
-          ./gradlew help || (sleep 5 && ./gradlew help)
-          ./gradlew build
+          ./gradlew --no-parallel testClasses compileGametestJava || (sleep 5 && ./gradlew --no-parallel testClasses compileGametestJava)
+          ./gradlew --no-parallel build
       - name: capture build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -55,17 +55,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb \
+            xauth \
+            libgl1 \
             libgl1-mesa-dri \
             libglx-mesa0 \
+            libegl1 \
+            libegl-mesa0 \
+            libgles2 \
             libvulkan1 \
-            mesa-vulkan-drivers
+            mesa-vulkan-drivers \
+            mesa-utils
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: run client game tests
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
+          SDL_VIDEO_FORCE_EGL: '1'
           __GLX_VENDOR_LIBRARY_NAME: mesa
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
         run: |
-          ./gradlew help || (sleep 5 && ./gradlew help)
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24 +extension GLX" ./gradlew runClientGameTest
+          ./gradlew --no-parallel compileGametestJava || (sleep 5 && ./gradlew --no-parallel compileGametestJava)
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24 +extension GLX +render -noreset" ./gradlew --no-parallel runClientGameTest

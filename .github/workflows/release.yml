@@ -35,8 +35,8 @@ jobs:
 
       - name: build
         run: |
-          ./gradlew help || (sleep 5 && ./gradlew help)
-          ./gradlew build
+          ./gradlew --no-parallel testClasses compileGametestJava || (sleep 5 && ./gradlew --no-parallel testClasses compileGametestJava)
+          ./gradlew --no-parallel build
 
       - name: upload or create draft release
         env:
