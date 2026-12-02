@@ -1,0 +1,50 @@
+name: wiki-sync
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - 'docs/wiki/**'
+      - '.github/workflows/wiki-sync.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: sync docs/wiki to github wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WIKI_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.wiki.git
+        run: |
+          set -euo pipefail
+          rm -rf _wiki_repo
+          if ! git clone "$WIKI_URL" _wiki_repo; then
+            echo "::error::Failed to clone ${GITHUB_REPOSITORY}.wiki.git. Make sure Wikis are enabled in repository Settings AND create at least one initial page in the GitHub Wiki tab first so GitHub initializes the wiki repository."
+            exit 1
+          fi
+
+          find _wiki_repo -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -R docs/wiki/. _wiki_repo/
+          find _wiki_repo -type d -empty -delete
+
+          cd _wiki_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+
+          git commit -m "Sync wiki from ${GITHUB_SHA}"
+          git push origin HEAD
