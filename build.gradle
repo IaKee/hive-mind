@@ -35,6 +35,12 @@ dependencyLocking {
 	lockMode = LockMode.STRICT
 }
 
+configurations.matching {
+	it.name in ['minecraftClientLibraries', 'minecraftClientRuntimeLibraries', 'minecraftTestClientRuntimeLibraries']
+}.configureEach {
+	resolutionStrategy.deactivateDependencyLocking()
+}
+
 test {
 	useJUnitPlatform()
 }
